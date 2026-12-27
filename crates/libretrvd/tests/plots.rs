@@ -1110,7 +1110,8 @@ async fn pocket_command_takes_there_and_back() {
     move_to(&mut builder, NEAR[0], 1.0).await;
     let actor = builder.entity;
     builder.world.send(&claim(actor, plots[0], 1)).await;
-    next_change(&mut builder.mapdata).await;
+    // Its build rises, among the columns streamed.
+    while builder.mapdata.next().await.type_id != wire::MapdataBlockChange::TYPE_ID {}
     let mut admin = harness.admin().await;
     let pocket = |action, slot| {
         Request::CornerstonePocket(CornerstonePocketParams {
@@ -1137,9 +1138,11 @@ async fn pocket_command_takes_there_and_back() {
     assert_eq!(shown.position, Some(there));
     let [x, z] = [there[0], there[2]].map(|v| (v / 16.0).floor() as i32 * 16);
     let lot = loop {
-        let message = builder.mapdata.expect(wire::WorldMapData::TYPE_ID).await;
-        let column = wire::WorldMapData::from_raw(&message).unwrap();
-        if (column.x, column.z) == (Some(x), Some(z)) {
+        // Blocks of the home may still rise between.
+        let message = builder.mapdata.next().await;
+        if let Ok(column) = wire::WorldMapData::from_raw(&message)
+            && (column.x, column.z) == (Some(x), Some(z))
+        {
             break column.column;
         }
     };
