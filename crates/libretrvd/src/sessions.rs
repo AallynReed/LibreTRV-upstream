@@ -395,8 +395,7 @@ impl Session {
         self.hidden.store(hidden, Ordering::Relaxed);
     }
 
-    /// Notes that its client left the global chat channel `name`: `false` when it had not joined
-    /// it.
+    /// Notes that its client left the chat channel `name`: `false` when it had not joined it.
     pub(crate) fn leave_channel(&self, name: &str) -> bool {
         let mut channels = lock(&self.channels);
         let before = channels.len();
