@@ -105,6 +105,9 @@ pub enum CornerstoneRejection {
     /// A failed save of this slot waits for the next flush.
     #[error("a save of slot {0} waits for the next flush; try again after it")]
     SavePending(u8),
+    /// Another slot was placed too short a time ago (tuning.yaml's `cornerstones`).
+    #[error("another slot was placed a moment ago")]
+    TooSoon,
     /// The world has no pockets, or each holds a build ([`crate::pockets`]).
     #[error("no room for another pocket in this world")]
     NoRoom,

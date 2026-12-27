@@ -161,6 +161,18 @@ pub(crate) fn fixture_id(entity: EntityId) -> ObjectId {
     ObjectId(-(entity.0 as i64))
 }
 
+/// What of a build changed since it was loaded or last saved.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Change {
+    #[default]
+    None,
+    /// Its garden grew, and nothing else: that saves over the revision it was loaded from, or an
+    /// owner who only claims would push every older state of it out of the store.
+    Grown,
+    /// Its owner built, placed, planted or harvested.
+    Built,
+}
+
 /// What a claim places: a slot's content.
 #[derive(Debug, Default)]
 pub(crate) struct Content {
@@ -177,8 +189,8 @@ pub(crate) struct Content {
     /// The slot it saves into, and whether it is damageable.
     pub(crate) settings: CornerstoneSettings,
     pub(crate) revision: Option<u32>,
-    /// Whether it changed since.
-    pub(crate) unsaved: bool,
+    /// What changed since.
+    pub(crate) unsaved: Change,
     /// How many saved cells and fixtures could not be restored.
     pub(crate) dropped: usize,
 }
@@ -187,7 +199,7 @@ pub(crate) struct Content {
 #[derive(Debug)]
 pub(crate) struct Saving {
     pub(crate) slot: u8,
-    /// The claim's own revision, written over in place.
+    /// The revision written over in place: the claim's own, or the one a garden grew since.
     pub(crate) over: Option<u32>,
     pub(crate) blob: Vec<u8>,
     pub(crate) fixtures: Option<Value>,
@@ -280,7 +292,7 @@ impl PlotSpec {
     }
 
     /// The world cell of the lot-frame cell `local`.
-    fn world_of(&self, local: [u32; 3]) -> Option<BlockPos> {
+    pub(crate) fn world_of(&self, local: [u32; 3]) -> Option<BlockPos> {
         let [x, y, z] = local.map(i64::from);
         let [tx, _, tz] = turn([x as i32, 0, z as i32], self.facing);
         let [ox, oz] = TURN_OFFSET[usize::from(self.facing & 3)];
@@ -711,7 +723,7 @@ pub(crate) struct PlacedCornerstone {
     slot: u8,
     /// Whether the owner's hits of every damage type pass ([`CornerstoneSettings::damageable`]).
     damageable: bool,
-    unsaved: bool,
+    unsaved: Change,
     /// When a flush first saw it unsaved ([`PlacedCornerstone::save_due`]).
     unsaved_seen: Option<Instant>,
     revision: Option<u32>,
@@ -735,13 +747,38 @@ impl PlacedCornerstone {
         shows: impl Fn(BlockPos) -> bool,
         differs: impl Fn(BlockPos, Shown) -> bool,
     ) -> Self {
+        let mut cornerstone = Self::holding(permit, content, ground, ids, claimed);
+        let hidden = cornerstone.column().filter(|&(_, pos)| !shows(pos));
+        cornerstone.hidden = hidden.map(|(index, _)| index).collect();
+        let writes: Vec<(u32, BlockPos)> = cornerstone
+            .cells()
+            .filter(|&(_, pos, shown)| differs(pos, shown))
+            .map(|(index, pos, _)| (index, pos))
+            .collect();
+        let steps = writes
+            .iter()
+            .map(|&(_, pos)| cornerstone.lot.step_of(pos.y) + 1);
+        let steps = steps.max().unwrap_or(0);
+        cornerstone.writes = writes.into_iter().map(|(index, _)| index).collect();
+        cornerstone.stage = Stage::Building { sent: 0, steps };
+        cornerstone
+    }
+
+    /// [`PlacedCornerstone::new`] before what it shows and writes is worked out: no step of it sent.
+    fn holding(
+        permit: PlotPermit,
+        content: Content,
+        ground: Block,
+        ids: &EntityIds,
+        claimed: Instant,
+    ) -> Self {
         let fixtures = content
             .fixtures
             .into_iter()
             .map(|fixture| (fixture_id(ids.next()), fixture));
         let tended = (content.garden.iter()).filter(|(_, entry)| entry.tending.is_some());
         let upkeep = tended.map(|(&index, _)| (index, ids.next())).collect();
-        let mut cornerstone = Self {
+        Self {
             owner: permit.owner(),
             entity: permit.entity(),
             lot: permit.lot(),
@@ -764,25 +801,11 @@ impl PlacedCornerstone {
             own_revision: false,
             claimed,
             stage: Stage::Building { sent: 0, steps: 0 },
-        };
-        let hidden = cornerstone.column().filter(|&(_, pos)| !shows(pos));
-        cornerstone.hidden = hidden.map(|(index, _)| index).collect();
-        let writes: Vec<(u32, BlockPos)> = cornerstone
-            .cells()
-            .filter(|&(_, pos, shown)| differs(pos, shown))
-            .map(|(index, pos, _)| (index, pos))
-            .collect();
-        let steps = writes
-            .iter()
-            .map(|&(_, pos)| cornerstone.lot.step_of(pos.y) + 1);
-        let steps = steps.max().unwrap_or(0);
-        cornerstone.writes = writes.into_iter().map(|(index, _)| index).collect();
-        cornerstone.stage = Stage::Building { sent: 0, steps };
-        cornerstone
+        }
     }
 
-    /// [`PlacedCornerstone::new`] in a pocket, where nothing else shows and nobody watches it rise:
-    /// whole and ready at once.
+    /// A build on a pocket's lot, holding `content`: nothing else shows there and nobody watches it
+    /// rise, so that it is whole and ready at once, at `now`.
     pub(crate) fn standing(
         permit: PlotPermit,
         content: Content,
@@ -790,7 +813,7 @@ impl PlacedCornerstone {
         ids: &EntityIds,
         now: Instant,
     ) -> Self {
-        let mut build = Self::new(permit, content, ground, ids, now, |_| true, |_, _| false);
+        let mut build = Self::holding(permit, content, ground, ids, now);
         build.stage = Stage::Ready {
             at: now,
             lit: LIT_CHUNKS,
@@ -827,7 +850,16 @@ impl PlacedCornerstone {
     }
 
     pub(crate) fn is_unsaved(&self) -> bool {
+        self.unsaved != Change::None
+    }
+
+    pub(crate) fn change(&self) -> Change {
         self.unsaved
+    }
+
+    /// How many objects stand in it.
+    pub(crate) fn fixture_count(&self) -> usize {
+        self.fixtures.len()
     }
 
     pub(crate) fn revision(&self) -> Option<u32> {
@@ -905,7 +937,7 @@ impl PlacedCornerstone {
             .or_insert(Block::Air);
         let id = fixture_id(entity);
         self.fixtures.insert(id, fixture);
-        self.unsaved = true;
+        self.unsaved = Change::Built;
         Some(ObjectView {
             id,
             path: spec.path,
@@ -933,7 +965,7 @@ impl PlacedCornerstone {
             // What grows there is no turned block.
             self.words.remove(&index);
             self.garden.insert(index, entry);
-            self.unsaved = true;
+            self.unsaved = Change::Built;
         }
     }
 
@@ -952,7 +984,9 @@ impl PlacedCornerstone {
         let owner = self.owner;
         let tended = garden::grow(&mut self.voxels, &mut self.garden, owner, now, content);
         self.garden_due = tended.next;
-        self.unsaved |= tended.changed();
+        if tended.changed() {
+            self.unsaved = self.unsaved.max(Change::Grown);
+        }
         // Every garden plant that sprouted is shown with an upkeep entity, as at a claim
         // (`PlacedCornerstone::new`); only cells it shows go out.
         let mut changes = GardenChanges::default();
@@ -1022,7 +1056,7 @@ impl PlacedCornerstone {
         if !watered.is_empty() {
             // Its next roll is due a period on (garden::Tending::tend).
             self.garden_due = i64::MIN;
-            self.unsaved = true;
+            self.unsaved = Change::Built;
         }
         watered
     }
@@ -1072,7 +1106,7 @@ impl PlacedCornerstone {
         }
         if !harvested.is_empty() {
             self.garden_due = i64::MIN;
-            self.unsaved = true;
+            self.unsaved = Change::Built;
         }
         harvested
     }
@@ -1105,7 +1139,7 @@ impl PlacedCornerstone {
         }
         if hastened > 0 {
             self.garden_due = i64::MIN;
-            self.unsaved = true;
+            self.unsaved = Change::Built;
         }
         hastened
     }
@@ -1166,7 +1200,9 @@ impl PlacedCornerstone {
             }
         }
         self.garden_due = i64::MIN;
-        self.unsaved |= !self.garden.is_empty();
+        if !self.garden.is_empty() {
+            self.unsaved = self.unsaved.max(Change::Grown);
+        }
         self.garden.len()
     }
 
@@ -1195,7 +1231,7 @@ impl PlacedCornerstone {
     pub(crate) fn take_fixture(&mut self, id: ObjectId) -> Option<Fixture> {
         self.live.remove(&id);
         let fixture = self.fixtures.remove(&id)?;
-        self.unsaved = true;
+        self.unsaved = Change::Built;
         Some(fixture)
     }
 
@@ -1294,7 +1330,7 @@ impl PlacedCornerstone {
         if let Some(index) = self.column_index_of(permit.pos()) {
             self.hidden.remove(&index);
         }
-        self.unsaved = true;
+        self.unsaved = Change::Built;
         true
     }
 
@@ -1316,7 +1352,7 @@ impl PlacedCornerstone {
         };
         self.frame_words(blocks);
         self.keep_word(index, block, word, blocks);
-        self.unsaved = true;
+        self.unsaved = Change::Built;
         true
     }
 
@@ -1449,7 +1485,7 @@ impl PlacedCornerstone {
         };
         Ok(Saving {
             slot: self.slot,
-            over: self.revision.filter(|_| self.own_revision),
+            over: (self.revision).filter(|_| self.own_revision || self.unsaved == Change::Grown),
             blob: encode(LOT_DIMS, &self.voxels, &self.words, blocks)?,
             fixtures: (!elements.is_empty()).then_some(Value::Array(elements)),
         })
@@ -1464,11 +1500,12 @@ impl PlacedCornerstone {
         now.saturating_duration_since(seen) >= delay
     }
 
-    /// Records a successful save as `revision`, this claim's own from now on.
+    /// Records a successful save as `revision`: this claim's own from now on, unless it is the one
+    /// it was loaded from, which a garden that grew wrote over.
     pub(crate) fn mark_saved(&mut self, revision: u32) {
+        self.own_revision |= self.revision != Some(revision);
         self.revision = Some(revision);
-        self.own_revision = true;
-        self.unsaved = false;
+        self.unsaved = Change::None;
         self.unsaved_seen = None;
     }
 }

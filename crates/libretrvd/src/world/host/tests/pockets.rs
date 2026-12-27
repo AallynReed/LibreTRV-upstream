@@ -4,6 +4,7 @@
 
 use super::hub_dressing::teleport_of;
 use super::*;
+use libretrv_admin::PocketAction;
 use libretrv_content::tables::PortalBook;
 use libretrv_world::pockets::Corner;
 
@@ -76,11 +77,12 @@ fn place(f: &Fixture, session: u64) -> [f32; 3] {
     at.unwrap().to_array()
 }
 
-/// `session`'s `MovementUpdate` to `to`, arrived `after` from now.
-fn moves(f: &mut Fixture, session: u64, to: [f32; 3], after: Duration) {
+/// `session`'s `MovementUpdate` to `to`, arrived `ms` after its client was last sent somewhere.
+fn moves(f: &mut Fixture, session: u64, to: [f32; 3], ms: u64) {
     let gate = TickGate::default();
     let mut tick = gate.tick(SessionId(session), &update(to)).unwrap();
-    tick.arrived += after;
+    let sent = f.host.members[&SessionId(session)].moves.sent;
+    tick.arrived = sent.unwrap_or(tick.arrived) + Duration::from_millis(ms);
     f.host.tick(tick);
 }
 
@@ -95,23 +97,22 @@ fn a_move_into_another_space_is_sent_back() {
     let (mut f, _, [_, mut to_bob, mut to_carol], lot) = pocketed();
     let stood = place(&f, 2);
     let into = [lot[0] as f32 + 8.5, 60.0, lot[1] as f32 + 8.5];
-    let ms = Duration::from_millis;
-    moves(&mut f, 2, into, ms(0));
+    moves(&mut f, 2, into, 0);
     assert_eq!(teleports(&drain(&mut to_bob)), [stood]);
     // Those on their way are passed over, one that goes on is told again, always.
-    for after in [100, 300] {
-        moves(&mut f, 2, into, ms(after));
-        assert!(drain(&mut to_bob).is_empty());
-    }
-    for after in [2100, 4200, 6300] {
-        moves(&mut f, 2, into, ms(after));
-        assert_eq!(teleports(&drain(&mut to_bob)), [stood], "{after}");
+    for _ in 0..3 {
+        for after in [100, 1900] {
+            moves(&mut f, 2, into, after);
+            assert!(drain(&mut to_bob).is_empty());
+        }
+        moves(&mut f, 2, into, 2100);
+        assert_eq!(teleports(&drain(&mut to_bob)), [stood]);
     }
     assert_eq!(place(&f, 2), stood);
     assert_eq!(f.host.move_strikes(SessionId(2)), 0);
     assert!(drain(&mut to_carol).is_empty(), "nobody saw him move");
     let near = [stood[0] + 1.0, stood[1], stood[2]];
-    moves(&mut f, 2, near, ms(6400));
+    moves(&mut f, 2, near, 200);
     assert_eq!(place(&f, 2), near);
     assert_eq!(f.host.move_strikes(SessionId(2)), 0);
 }
@@ -135,7 +136,7 @@ fn a_crossing_is_told_and_no_strike() {
         assert_eq!(left, [41]);
     }
     // What her client sent before it heard counts for nothing; what it sends from there does.
-    f.moved(1, stood);
+    moves(&mut f, 1, stood, 300);
     assert_eq!(place(&f, 1), inside);
     assert!(teleports(&drain(&mut to_alice)).is_empty());
     let on = [inside[0] + 2.0, inside[1], inside[2] + 2.0];
@@ -214,4 +215,60 @@ fn linked_portals_stay_in_their_space() {
     assert_eq!(leads(&f, home), None);
     assert_eq!(leads(&f, one), Some(at_two));
     assert_eq!(leads(&f, two), Some(at_one));
+}
+
+/// An admin stands a player's other slots, takes it into one to build there, which goes into that
+/// slot alone, and out again to where it was.
+#[test]
+fn an_admin_takes_a_player_to_build_in_its_slot() {
+    let (mut f, alice, [mut to_alice, _, mut to_carol], _) = pocketed();
+    let stood = place(&f, 1);
+    let act = |f: &mut Fixture, action, slot| {
+        let done = f.host.pocket(&mut f.store, (alice, alice), action, slot);
+        let done = done.unwrap();
+        (done.home, done.pockets)
+    };
+    assert_eq!(act(&mut f, PocketAction::Show, None), (Some(0), vec![1]));
+    let all = (Some(0), vec![1, 2, 3, 4]);
+    assert_eq!(act(&mut f, PocketAction::Stand, None), all);
+    drain(&mut to_carol);
+    assert_eq!(act(&mut f, PocketAction::Enter, Some(3)), all);
+    let inside = place(&f, 1);
+    assert_eq!(teleports(&drain(&mut to_alice)), [inside]);
+    f.moved(1, inside);
+    // Her map tells her what she holds no more; Carol hears nothing of what she builds.
+    drain_frames(f.maps.get_mut(&1).unwrap());
+    drain_frames(f.maps.get_mut(&3).unwrap());
+    let floor = inside.map(|v| v.floor() as i32);
+    let dug = [floor[0], floor[1] - 1, floor[2] + 2];
+    let request = BuildRequest::Destroy { pos: dug };
+    let now = Instant::now();
+    f.host.build(&mut f.store, SessionId(1), request, now);
+    let hub = f.host.registry().instance(f.hub).unwrap();
+    let cell = build::block_pos(dug);
+    assert!(hub.block_at(cell).is_air());
+    let build = hub.cornerstone_at(cell).unwrap();
+    assert_eq!((build.owner, build.slot, build.blocks), (alice, 3, 1));
+    assert_eq!(hub.cornerstone(alice).unwrap().blocks, 0);
+    let seen = |f: &mut Fixture, session| drain_frames(f.maps.get_mut(&session).unwrap()).len();
+    assert!(seen(&mut f, 1) > 0 && seen(&mut f, 3) == 0);
+
+    assert_eq!(act(&mut f, PocketAction::Leave, None), all);
+    assert_eq!(teleports(&drain(&mut to_alice)), [stood]);
+    assert_eq!(place(&f, 1), stood);
+    let less = (Some(0), vec![1, 2, 4]);
+    assert_eq!(act(&mut f, PocketAction::Close, Some(3)), less);
+    let rows = |f: &mut Fixture, slot| {
+        let row = f.store.cornerstones().latest(alice, slot).unwrap();
+        row.is_some()
+    };
+    assert_eq!([0, 1, 2, 3, 4].map(|slot| rows(&mut f, slot)), {
+        [false, false, false, true, false]
+    });
+    assert_eq!(act(&mut f, PocketAction::Close, None), (Some(0), vec![]));
+    assert_eq!(act(&mut f, PocketAction::Leave, None), (Some(0), vec![]));
+    assert!(
+        teleports(&drain(&mut to_alice)).is_empty(),
+        "she is in none"
+    );
 }

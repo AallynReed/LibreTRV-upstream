@@ -21,7 +21,9 @@ use crate::class::ClassId;
 use crate::columns::{COLUMN_EDGE, material_cell};
 use crate::combat::{Dice, EngineMelee, HitKind, RespawnRefusal, Strike, StrikeOutcome};
 use crate::content::WorldContent;
-use crate::cornerstone::{self, Content, CornerstoneSettings, LOT_DIMS, PlacedCornerstone, Saving};
+use crate::cornerstone::{
+    self, Change, Content, CornerstoneSettings, LOT_DIMS, PlacedCornerstone, Saving,
+};
 use crate::cornerstone_file::LotBuild;
 use crate::crafting::Crafting;
 use crate::error::{CornerstoneRejection, RejectReason, WorldError};
@@ -898,6 +900,8 @@ pub struct Registry {
     hub: Option<WorldId>,
     /// The world each owner's builds stand in, all of them in one.
     cornerstone_hosts: BTreeMap<AccountId, WorldId>,
+    /// When each player last had another slot placed, till it leaves its world.
+    switched: BTreeMap<AccountId, Instant>,
     /// Cornerstone saves that failed when their owner left, by owner and slot; retried by every
     /// flush and used instead of the slot's latest revision if the owner places it first.
     pending_saves: BTreeMap<(AccountId, u8), Saving>,
@@ -1382,6 +1386,7 @@ impl Registry {
             bags_read: None,
             hub: None,
             cornerstone_hosts: BTreeMap::new(),
+            switched: BTreeMap::new(),
             pending_saves: BTreeMap::new(),
             ids,
             dice: Dice::default(),
@@ -3493,6 +3498,7 @@ impl Registry {
         self.sessions.remove(&session);
         self.vacant.remove(&world);
         let picked = self.pick_up(store, world, player.account, false);
+        self.switched.remove(&player.account);
         let mut unplaced = Vec::new();
         let mut cornerstone: Saved = Ok(None);
         if let Some(picked) = picked {
@@ -5872,8 +5878,8 @@ impl Registry {
             Some((taken, saved)) => {
                 // A failed save leaves it pending; the content goes along unsaved.
                 let (revision, unsaved) = match saved {
-                    Ok(written) => (written.or(taken.revision()), false),
-                    Err(_) => (taken.revision(), true),
+                    Ok(written) => (written.or(taken.revision()), Change::None),
+                    Err(_) => (taken.revision(), taken.change()),
                 };
                 let slot = taken.slot();
                 Content {
@@ -5911,7 +5917,9 @@ impl Registry {
     fn catch_up(&self, owner: AccountId, content: &mut Content, now: Instant) {
         let wall = self.wall_ms(now);
         let (voxels, garden) = (&mut content.voxels, &mut content.garden);
-        content.unsaved |= garden::grow(voxels, garden, owner, wall, &self.content).changed();
+        if garden::grow(voxels, garden, owner, wall, &self.content).changed() {
+            content.unsaved = content.unsaved.max(Change::Grown);
+        }
     }
 
     /// [`Registry::saved_content`], its garden caught up to `now`.
@@ -5946,7 +5954,7 @@ impl Registry {
                             source,
                         }
                     })?;
-                (content, saving.fixtures.clone(), None, true)
+                (content, saving.fixtures.clone(), None, Change::Built)
             }
             None => match store.cornerstones().latest(owner, slot)? {
                 Some(saved) => {
@@ -5957,7 +5965,7 @@ impl Registry {
                             source,
                         },
                     )?;
-                    (content, saved.fixtures, Some(saved.revision), false)
+                    (content, saved.fixtures, Some(saved.revision), Change::None)
                 }
                 None => (
                     VoxelSet {
@@ -5966,7 +5974,7 @@ impl Registry {
                     },
                     None,
                     None,
-                    false,
+                    Change::None,
                 ),
             },
         };
@@ -6280,6 +6288,12 @@ impl Registry {
         };
         let (_, instance) = self.located(session)?;
         let standing = instance.home(owner);
+        let switches = standing.is_some_and(|(_, slot)| slot != settings.slot);
+        let wait = self.content.data.tuning().cornerstones.switch_every;
+        let last = self.switched.get(&owner);
+        if switches && last.is_some_and(|&last| now.saturating_duration_since(last) < wait) {
+            return Err(CornerstoneRejection::TooSoon.into());
+        }
         let stored = CornerstoneSettings {
             slot: kept,
             ..settings
@@ -6289,6 +6303,7 @@ impl Registry {
         let instance = self.located_mut(session)?;
         let mut events = instance.set_cornerstone_damage(owner, settings.damageable);
         if let Some((plot, _)) = standing.filter(|&(_, slot)| slot != settings.slot) {
+            self.switched.insert(owner, now);
             if let Some(picked) = self.pick_up(store, world, owner, false) {
                 events.extend(picked.events);
             }
@@ -6311,19 +6326,38 @@ impl Registry {
         if usize::from(slot) >= self.slots_known(session) {
             return Err(CornerstoneRejection::NoSlot(slot).into());
         }
-        let (_, instance) = self.located(session)?;
+        let empty = voxels::encode(LOT_DIMS, &BTreeMap::new(), &self.content.blocks)
+            .map_err(WorldError::Encode)?;
+        let blocks = &self.content.blocks;
+        let instance = (self.instances.get_mut(&world)).ok_or(WorldError::UnknownWorld(world))?;
         let home = instance.home(owner);
         let stands = instance.slots_standing(owner).contains(&slot);
+        // What stands is saved first: with a store that refuses it nothing changes.
+        let mut saved = Ok(());
+        instance.plots.each_owned(owner, |build| {
+            if saved.is_ok() && build.slot() == slot && build.is_unsaved() {
+                saved = Self::save_placed(store, blocks, build).map(|_| ());
+            }
+        });
+        saved?;
         let mut events = Vec::new();
         if stands && let Some(picked) = self.pick_up(store, world, owner, false) {
             events = picked.events;
         }
-        self.pending_saves.remove(&(owner, slot));
-        let empty = voxels::encode(LOT_DIMS, &BTreeMap::new(), &self.content.blocks)
-            .map_err(WorldError::Encode)?;
-        let revision = store.cornerstones().save(owner, slot, None, &empty, None)?;
-        store.cornerstones().set_name(owner, slot, None)?;
-        info!(account = %owner, slot, revision, "cornerstone slot cleared");
+        let cleared = store.cornerstones().save(owner, slot, None, &empty, None);
+        let failed = match cleared {
+            Ok(revision) => {
+                // A failed save of it would bring the old build back.
+                self.pending_saves.remove(&(owner, slot));
+                info!(account = %owner, slot, revision, "cornerstone slot cleared");
+                store.cornerstones().set_name(owner, slot, None).err()
+            }
+            Err(error) if !stands => return Err(error.into()),
+            Err(error) => Some(error),
+        };
+        if let Some(error) = failed {
+            warn!(account = %owner, slot, %error, "a slot was not cleared whole");
+        }
         if let Some((plot, _)) = home.filter(|_| stands) {
             events = self.claim_again(store, session, plot, events, now);
         }
@@ -6846,6 +6880,17 @@ impl Registry {
     pub fn holds_unsaved_cornerstones(&self, account: AccountId) -> bool {
         let mut slots = self.pending_saves.range((account, 0)..=(account, u8::MAX));
         slots.next().is_some()
+    }
+
+    /// What waits of a failed save of `account`'s `slot`: its cells and its fixtures.
+    #[cfg(test)]
+    pub(crate) fn pending_save(
+        &self,
+        account: AccountId,
+        slot: u8,
+    ) -> Option<(&[u8], Option<&Value>)> {
+        let saving = self.pending_saves.get(&(account, slot))?;
+        Some((&saving.blob, saving.fixtures.as_ref()))
     }
 
     /// Takes `account`'s cornerstone saves that failed out of this registry, for another to write

@@ -48,7 +48,7 @@ pub(super) struct MoveCheck {
     /// When the admins were last told of it.
     told: Option<Instant>,
     /// When the server last sent its client somewhere, by `TeleportTo`.
-    sent: Option<Instant>,
+    pub(super) sent: Option<Instant>,
 }
 
 /// What a move is found to be.
@@ -117,7 +117,7 @@ impl MoveCheck {
 impl WorldHost {
     /// The server sent `session`'s player's client to `to` by `TeleportTo`, now. Out of a pocket
     /// (`libretrv_world::pockets`) it is there at once; into one no teleport leads that doesn't say
-    /// so ([`WorldHost::into_pocket`]), and its client is sent back.
+    /// so ([`WorldHost::pocket`]), and its client is sent back.
     pub(super) fn sent_to(&mut self, session: SessionId, to: [f32; 3]) {
         let now = Instant::now();
         let at = Position::new(to[0], to[1], to[2]);

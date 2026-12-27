@@ -12,8 +12,9 @@ use libretrv_world::worlds::adventure2::{DROWNED, SKYLANDS};
 use libretrv_world::worlds::{TierWorld, WorldKey, ZoneLevel};
 use libretrv_world::{
     AdventureGround, Block, BlockChange, BlockPos, ColumnSet, ColumnTerrain, CornerstoneRejection,
-    Outgoing, PlayerSeed, PlayerView, PlotSpec, Position, RejectReason, Rotation, SessionId,
-    WorldContent, WorldError, WorldEvent, WorldFactory, WorldSpec, column_origin,
+    CornerstoneSettings, Outgoing, PlayerSeed, PlayerView, PlotSpec, Position, RejectReason,
+    Rotation, SessionId, WorldContent, WorldError, WorldEvent, WorldFactory, WorldSpec,
+    column_origin,
 };
 
 use crate::common::*;
@@ -645,4 +646,146 @@ fn nothing_grows_in_the_corner() {
             .count();
         assert_eq!(hidden, 0, "{world:?}");
     }
+}
+
+/// A build of `things` objects, glass under each, saved as `account`'s `slot`.
+fn save_things(t: &mut Harness, account: AccountId, slot: u8, things: usize) {
+    let dims = libretrv_world::LOT_DIMS;
+    let cells = (0..things as u32).map(|n| [n % 16, 60 + n / 256, n / 16 % 16]);
+    let cells: Vec<[u32; 3]> = cells.collect();
+    let fixtures: Vec<_> = (cells.iter())
+        .map(|cell| serde_json::json!({"path": "placeable/zq", "cell": cell, "turn": 0}))
+        .collect();
+    let index = |[x, y, z]: [u32; 3]| x + dims[0] * (z + dims[2] * y);
+    let voxels = cells
+        .iter()
+        .map(|&cell| (index(cell), Block::Air))
+        .collect();
+    let blocks = &t.registry.content().blocks;
+    let blob = libretrv_world::voxels::encode(dims, &voxels, blocks).unwrap();
+    let fixtures = serde_json::Value::Array(fixtures);
+    let mut cornerstones = t.store.cornerstones();
+    cornerstones
+        .save(account, slot, None, &blob, Some(&fixtures))
+        .unwrap();
+}
+
+/// A pocket's things are apart from the 4,096 of the world and have a cap of their own; those its
+/// build brings along all stand.
+#[test]
+fn a_pocket_has_its_own_cap() {
+    let mut t = harness();
+    let alice = t.account("Alice");
+    t.join(1, alice);
+    let cap = tuning().cornerstones.pocket_objects;
+    save_things(&mut t, alice, 0, 4000);
+    save_things(&mut t, alice, 1, cap + 100);
+    save_things(&mut t, alice, 2, cap - 1);
+    t.place(1, EAST).unwrap();
+    let home = plots()[0];
+    let mut lots = [1, 2].map(|slot| {
+        let place = stand(&mut t, alice, slot);
+        corner().plot(place, &home)
+    });
+    assert_eq!(t.hub().object_count(), 4000 + cap + 100 + cap - 1);
+    let put = |t: &mut Harness, lot: &PlotSpec, x| {
+        let cell = on(lot, [x, 0, 1]);
+        let put = (t.registry).place_object(&mut t.store, ALICE, "placeable/zq", cell, 0);
+        match put {
+            Ok(_) => None,
+            Err(WorldError::EditRejected(rejection)) => Some(rejection.reason),
+            Err(error) => panic!("{error}"),
+        }
+    };
+    let full = Some(RejectReason::TooManyObjects);
+    assert_eq!(put(&mut t, &home, 1), None, "the pockets' don't count");
+    let [over, under] = &mut lots;
+    assert_eq!(put(&mut t, over, 1), full);
+    assert_eq!([1, 2].map(|x| put(&mut t, under, x)), [None, full]);
+}
+
+/// Another slot takes the plot once in five seconds, however often it is asked; other settings and
+/// a player who left meanwhile don't wait.
+#[test]
+fn one_switch_in_five_seconds() {
+    let mut t = harness();
+    let alice = t.account("Alice");
+    t.join(1, alice);
+    t.place(1, EAST).unwrap();
+    let start = Instant::now();
+    let switch = |t: &mut Harness, slot, damageable, seconds| {
+        let settings = CornerstoneSettings { slot, damageable };
+        let now = start + Duration::from_secs(seconds);
+        let set = (t.registry).set_cornerstone_settings(&mut t.store, ALICE, settings, now);
+        match set {
+            Ok(_) => None,
+            Err(WorldError::Cornerstone(rejection)) => Some(rejection),
+            Err(error) => panic!("{error}"),
+        }
+    };
+    let soon = Some(CornerstoneRejection::TooSoon);
+    assert_eq!(switch(&mut t, 1, false, 0), None);
+    assert_eq!(switch(&mut t, 2, false, 1), soon);
+    assert_eq!(switch(&mut t, 0, false, 4), soon);
+    assert_eq!(t.hub().cornerstone(alice).unwrap().slot, 1);
+    let kept = CornerstoneSettings::load(&mut t.store, alice).unwrap();
+    assert_eq!(kept.slot, 1);
+    assert_eq!(switch(&mut t, 1, true, 4), None);
+    assert_eq!(switch(&mut t, 2, true, 5), None);
+    t.registry.leave(&mut t.store, ALICE).unwrap();
+    t.join(1, alice);
+    t.place(1, EAST).unwrap();
+    assert_eq!(switch(&mut t, 0, true, 6), None);
+}
+
+/// Pockets go with their home, whatever takes it: its owner's claim elsewhere, a switch, a clear, a
+/// leave. Who is in one is put out beside its lot, on ground, and shielded; what lies there for
+/// somebody goes along.
+#[test]
+fn pockets_go_with_their_home() {
+    let goes = |goes: fn(&mut Harness, AccountId) -> Vec<Outgoing>| {
+        let stream = Some(StreamSettings { radius: 192 });
+        let mut t = harness_on(Store::open_in_memory().unwrap(), stream);
+        let (alice, _) = pocketed(&mut t);
+        let place = stand(&mut t, alice, 2);
+        let lot = corner().plot(place, &plots()[0]);
+        let now = Instant::now();
+        for (session, slot) in [(ALICE, 2), (BOB, 1)] {
+            t.registry.enter_pocket(session, alice, slot, now).unwrap();
+        }
+        t.edit(1, on(&lot, [4, 0, 4]), RED).unwrap();
+        let events = goes(&mut t, alice);
+        let bob = view(&t, BOB);
+        let taken = WorldEvent::PlayerTaken {
+            entity: bob.entity,
+            spawn: bob.position,
+        };
+        assert!(to(&events, 2).contains(&taken));
+        let [x, _, z] = plots()[0].stand();
+        assert!((bob.position.x - x).hypot(bob.position.z - z) < 8.0);
+        assert!(t.hub().plots().all(|plot| !plot.pocket));
+        assert!(t.registry.standing_slots(alice).0.len() <= 1);
+        let saved = t.store.cornerstones().latest(alice, 2).unwrap();
+        assert!(saved.is_some(), "slot 2 was saved");
+        assert_eq!(t.hub().object_count(), 0);
+        t
+    };
+    goes(|t, _| t.place(1, SOUTH).unwrap().events);
+    goes(|t, _| {
+        let settings = CornerstoneSettings {
+            slot: 3,
+            damageable: false,
+        };
+        let now = Instant::now();
+        (t.registry)
+            .set_cornerstone_settings(&mut t.store, ALICE, settings, now)
+            .unwrap()
+    });
+    goes(|t, _| {
+        let now = Instant::now();
+        (t.registry)
+            .clear_cornerstone_slot(&mut t.store, ALICE, 1, now)
+            .unwrap()
+    });
+    goes(|t, _| t.registry.leave(&mut t.store, ALICE).unwrap().events);
 }

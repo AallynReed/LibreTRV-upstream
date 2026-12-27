@@ -127,6 +127,7 @@ mod new_player;
 mod outbox;
 mod paragon;
 mod plots;
+mod pockets;
 mod prefs;
 mod progress;
 mod progression;

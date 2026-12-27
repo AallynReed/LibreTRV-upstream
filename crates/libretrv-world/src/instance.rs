@@ -697,7 +697,7 @@ pub struct Instance {
     /// ([`crate::stream`]).
     pub(crate) views: ColumnViews,
     /// The loot cubes in flight and the players' notices due ([`crate::loot`]).
-    loot: LootClock,
+    pub(crate) loot: LootClock,
     /// The woken dungeons ([`crate::dungeon_runs`]).
     pub(crate) runs: crate::dungeon_runs::Runs,
     /// The dungeons cleared since trvd last took them, by kit name and class, at most
@@ -2780,7 +2780,21 @@ impl Instance {
         {
             return Err(RejectReason::Occupied);
         }
-        if self.objects.len() + taken.len() >= MAX_WORLD_OBJECTS {
+        // A pocket's things have a cap of their own (crate::pockets).
+        let pockets = self.plots.standing().filter(|plot| plot.pocket);
+        let hidden = pockets.filter_map(|plot| plot.cornerstone.as_deref());
+        let full = match self.space_of(spec.cell) {
+            Space::World => {
+                let hidden: usize = hidden.map(PlacedCornerstone::fixture_count).sum();
+                self.objects.len() - hidden + taken.len() >= MAX_WORLD_OBJECTS
+            }
+            Space::Pocket(_) => {
+                let lot = hidden.filter(|build| build.holds(spec.cell)).last();
+                let most = self.content.data.tuning().cornerstones.pocket_objects;
+                lot.is_none_or(|lot| lot.fixture_count() >= most)
+            }
+        };
+        if full {
             return Err(RejectReason::TooManyObjects);
         }
         Ok(target)

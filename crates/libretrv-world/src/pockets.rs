@@ -680,6 +680,17 @@ impl Instance {
         }
         let before = home.unwrap_or(spec);
         events.extend(self.put_out(place, &before, now));
+        // Loot that waits there for a full bag waits beside the home's lot.
+        let beside = self.beside(&before);
+        let sim = &self.sim;
+        let there = |at: Position| sim.space_at(at.to_array()) == Space::Pocket(place);
+        for (at, cube) in self.loot.carry(there, beside) {
+            events.extend(self.to_all(&WorldEvent::LootGone {
+                cube: cube.cube,
+                at,
+            }));
+            events.extend(self.to_all(&WorldEvent::LootSpawned(Box::new(cube))));
+        }
         self.sim.homes.remove(&place);
         self.views.forget(spec.origin);
         info!(world = %self.id(), account = %owner, slot, place, "a pocket closed");
@@ -800,6 +811,9 @@ impl crate::Registry {
             .then(|| instance.take_across(session, to, now))
     }
 }
+
+#[cfg(test)]
+mod row;
 
 #[cfg(test)]
 mod tests {
