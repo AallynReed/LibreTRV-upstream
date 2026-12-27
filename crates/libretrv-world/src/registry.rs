@@ -282,6 +282,10 @@ impl Default for RegistryOptions {
 /// Longest in-game name [`Registry::join`] accepts, as libretrv-store's display names.
 const MAX_NAME_CHARS: usize = 64;
 
+/// After how much written ([`PlacedCornerstone::save_weight`]) the timer leaves the builds still to
+/// save to its next call: some 15 ms of work, 3 of the fullest lots or 40 huts.
+const SAVE_AT_ONCE: usize = 200_000;
+
 /// Who joins a world.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlayerSeed {
@@ -6638,10 +6642,10 @@ impl Registry {
     }
 
     /// trvd's timer: writes each world's edits once they are due ([`crate::FlushPolicy`]). It
-    /// saves each placed cornerstone changed since a call saw it the policy's delay ago, and
-    /// retries cornerstone saves that failed. It writes every inventory change since the last
-    /// call. trvd calls it each second, so a change is stored within about one. A player's leave
-    /// and [`Registry::flush_all`] write them too.
+    /// saves each placed cornerstone changed since a call saw it the policy's delay ago, a few
+    /// large ones a call at most, and retries cornerstone saves that failed. It writes every
+    /// inventory change since the last call. trvd calls it each second, so a change is stored
+    /// within about one. A player's leave and [`Registry::flush_all`] write them too.
     pub fn flush_due(
         &mut self,
         store: &mut Store,
@@ -6678,6 +6682,7 @@ impl Registry {
         let mut report = FlushReport::default();
         let mut failure = None;
         let blocks = &self.content.blocks;
+        let mut weight = 0;
         for instance in self.instances.values_mut() {
             let (world, delay) = (instance.id(), instance.config().flush.delay);
             let written = match due {
@@ -6691,19 +6696,28 @@ impl Registry {
                     failure.get_or_insert(err);
                 }
             }
-            for cornerstone in instance.cornerstones_mut() {
-                let saving = match due {
-                    Some(now) => cornerstone.save_due(delay, now),
-                    None => cornerstone.is_unsaved(),
-                };
-                if !saving {
-                    continue;
+            let mut saving: Vec<&mut PlacedCornerstone> = (instance.cornerstones_mut())
+                .filter_map(|cornerstone| {
+                    let saving = match due {
+                        Some(now) => cornerstone.save_due(delay, now),
+                        None => cornerstone.is_unsaved(),
+                    };
+                    saving.then_some(cornerstone)
+                })
+                .collect();
+            // The timer saves what waits longest first, and leaves the rest to its next call.
+            saving.sort_by_key(|cornerstone| cornerstone.unsaved_since());
+            for cornerstone in saving {
+                if due.is_some() && weight >= SAVE_AT_ONCE {
+                    break;
                 }
+                weight += cornerstone.save_weight();
                 let owner = cornerstone.owner();
                 match Self::save_placed(store, blocks, cornerstone) {
                     Ok(_) => report.cornerstones_saved += 1,
-                    Err(err) if due.is_some() => {
+                    Err(err) if let Some(now) = due => {
                         warn!(%world, error = %err, "saving a cornerstone failed; it stays unsaved");
+                        cornerstone.save_failed(delay, now);
                         failure.get_or_insert(err);
                     }
                     Err(err) => {

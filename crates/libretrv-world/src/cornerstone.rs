@@ -509,6 +509,16 @@ impl Plots {
         }
     }
 
+    /// `owner`'s build of `slot` counts as changed.
+    #[cfg(test)]
+    pub(crate) fn touch(&mut self, owner: AccountId, slot: u8) {
+        self.each_owned(owner, |build| {
+            if build.slot == slot {
+                build.unsaved = Change::Built;
+            }
+        });
+    }
+
     /// The plot `owner`'s build of `slot` stands on.
     pub(crate) fn of(&self, owner: AccountId, slot: u8) -> Option<&Plot> {
         self.by_origin.get(self.standing.get(&(owner, slot))?)
@@ -680,6 +690,9 @@ pub(crate) enum Due {
     /// This chunk of the lot's column is relit.
     Lit(u32),
 }
+
+/// What a save costs beside its cells ([`PlacedCornerstone::save_weight`]), in cells.
+const SAVE_WEIGHT: usize = 3_000;
 
 /// The cells of one layer of a column.
 const LAYER: u32 = (COLUMN_EDGE * COLUMN_EDGE) as u32;
@@ -1498,6 +1511,22 @@ impl PlacedCornerstone {
         }
         let seen = *self.unsaved_seen.get_or_insert(now);
         now.saturating_duration_since(seen) >= delay
+    }
+
+    /// When a flush first saw it unsaved.
+    pub(crate) fn unsaved_since(&self) -> Option<Instant> {
+        self.unsaved_seen
+    }
+
+    /// Its save failed at `now`: it is due again with the next flush, behind those that wait longer
+    /// than `delay`.
+    pub(crate) fn save_failed(&mut self, delay: Duration, now: Instant) {
+        self.unsaved_seen = now.checked_sub(delay).or(self.unsaved_seen);
+    }
+
+    /// About how much a save of it is to write, in cells.
+    pub(crate) fn save_weight(&self) -> usize {
+        SAVE_WEIGHT + self.voxels.len() + 10 * (self.fixtures.len() + self.garden.len())
     }
 
     /// Records a successful save as `revision`: this claim's own from now on, unless it is the one

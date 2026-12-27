@@ -2552,6 +2552,10 @@ struct MemoKey {
     edited: bool,
 }
 
+/// The origin in the key of the hidden corner's empty column, the same blob wherever nothing stands
+/// beside it.
+const VOID_KEY: [i32; 2] = [i32::MIN; 2];
+
 struct MemoEntry {
     baked: Vec<(u32, Cell)>,
     beside: Vec<(usize, Vec<(u32, Cell)>)>,
@@ -3116,9 +3120,13 @@ impl ColumnTerrain {
             | Spot::Adventure(_)
             | Spot::Pads(..)
             | Spot::Delve(_)
-            | Spot::Geode(_)
-            | Spot::Void(_) => MemoKey {
+            | Spot::Geode(_) => MemoKey {
                 origin: Some(origin),
+                open: false,
+                edited,
+            },
+            Spot::Void(_) => MemoKey {
+                origin: Some(if edited { origin } else { VOID_KEY }),
                 open: false,
                 edited,
             },
@@ -3142,6 +3150,7 @@ impl ColumnTerrain {
                 // The flat column is the same everywhere, under the open sky.
                 let lit = match spot {
                     Spot::Column(data) => edited || !(data.lit || key.origin.is_none()),
+                    Spot::Void(_) => edited,
                     _ => true,
                 };
                 let around = lit.then(|| self.around(origin, baked, beside));

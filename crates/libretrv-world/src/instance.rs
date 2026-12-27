@@ -952,7 +952,8 @@ impl Instance {
         );
         let plots = Plots::new(world.id, &specs, &areas, &ids);
         let views = ColumnViews::new(config.stream);
-        let walkers = crate::npcs::Walkers::with_entry(&config.entry_walkers);
+        let walkers =
+            crate::npcs::Walkers::with_entry(&config.entry_walkers, objects.keys().copied());
         let spawner =
             crate::spawner::Spawner::with_buried(store.worlds().dead_residents(world.id)?);
         let world_type = crate::converters::world_type(world.kind);
@@ -1498,8 +1499,12 @@ impl Instance {
     }
 
     /// The cells the players built in the columns beside the one at `origin`, which its light
-    /// takes in: each column's place about it and its cells ([`Instance::baked_cells`]).
+    /// takes in: each column's place about it and its cells ([`Instance::baked_cells`]). None for
+    /// the open air about a pocket's lot, where a lamp of the lot has nothing to shine on.
     fn edits_beside(&self, origin: [i32; 2]) -> Vec<(usize, Vec<(u32, Cell)>)> {
+        if self.is_void(BlockPos::new(origin[0], 0, origin[1])) {
+            return Vec::new();
+        }
         let near = (0..9).filter(|&i| i != 4).filter_map(|i| {
             // Below 9.
             let [x, z] = [i as i32 % 3 - 1, i as i32 / 3 - 1];
@@ -2843,6 +2848,7 @@ impl Instance {
             object.entity = Some(self.sim.ids.next());
         }
         self.objects.insert(object.id, object.clone());
+        self.walkers.placed(object.id);
         let mut events = Vec::new();
         if anchor.is_some() {
             // The block of the change is the world's; the cell sent is the one shown.
@@ -2989,6 +2995,7 @@ impl Instance {
     /// away for everyone present, with the entity id it was shown with, if it was.
     pub(crate) fn take_object(&mut self, id: ObjectId) -> Option<(ObjectView, Vec<Outgoing>)> {
         let object = self.objects.remove(&id)?;
+        self.walkers.taken(id);
         if let Some(owner) = object.owner.filter(|_| object.is_fixture())
             && let Some(cornerstone) = self.plots.own_at_mut(owner, object.cell)
         {

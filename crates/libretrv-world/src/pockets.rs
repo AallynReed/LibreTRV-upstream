@@ -813,6 +813,8 @@ impl crate::Registry {
 }
 
 #[cfg(test)]
+mod numbers;
+#[cfg(test)]
 mod row;
 
 #[cfg(test)]
