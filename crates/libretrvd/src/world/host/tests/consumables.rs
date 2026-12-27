@@ -239,6 +239,7 @@ fn lure_applies_bait() {
             shown_name: None,
             clock: None,
             started: Some(std::time::SystemTime::UNIX_EPOCH + started),
+            revamps: Vec::new(),
         };
         let direct = f.host.join(&mut f.store, join).unwrap();
         f.host.client_loaded(&mut f.store, SessionId(1));

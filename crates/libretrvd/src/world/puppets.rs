@@ -530,6 +530,7 @@ pub(super) async fn seat(
                 shown_name,
                 clock: None,
                 started: None,
+                revamps: Vec::new(),
             };
             let direct = world.join_deferred(store, join);
             let direct = direct.map_err(|error| error.to_string())?;

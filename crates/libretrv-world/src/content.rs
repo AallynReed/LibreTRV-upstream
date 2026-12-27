@@ -6,6 +6,7 @@
 //! trading and the Marketplace.
 
 use libretrv_content::Install;
+use libretrv_content::revamp::Revamp;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -184,6 +185,9 @@ pub struct WorldContent {
     /// The fuel definitions ([`FuelDefs`], [`crate::fuel`]); empty unless read or given, when no
     /// pool changes.
     pub fuels: FuelDefs,
+    /// The class revamps its install offers ([`libretrv_content::revamp`]); empty for one that
+    /// offers none.
+    pub revamps: Vec<Arc<Revamp>>,
     /// Gardening's tables ([`Plants`], [`crate::garden`]); empty unless read or given.
     pub plants: Plants,
     /// Fishing's tables ([`FishingBook`], [`crate::fishing`]); empty unless read or given.
@@ -300,6 +304,7 @@ impl WorldContent {
             shown: Shown::default(),
             loot_tags: LootTags::builtin().clone(),
             fuels: FuelDefs::default(),
+            revamps: Vec::new(),
             plants: Plants::default(),
             fishing: FishingBook::default(),
             badges: BadgeTable::default(),
@@ -854,6 +859,7 @@ impl WorldContent {
             shown,
             loot_tags: LootTags::builtin().clone(),
             fuels: FuelDefs::load(install)?,
+            revamps: install.revamps().to_vec(),
             plants,
             fishing,
             badges: BadgeTable::default(),

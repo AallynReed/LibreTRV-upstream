@@ -100,6 +100,8 @@ pub(crate) struct Session {
     /// The language its client said it plays in (`SD_SET_LANGUAGE`), a two-letter code; the word
     /// list's at the login until it says ([`Session::set_language`]).
     language: Mutex<String>,
+    /// The class revamps its client said it knows (`libretrv_codec::revamp`), by name.
+    revamps: Mutex<Vec<String>>,
     /// The social state `crate::friends` keeps for the session: whom it ignores, the invites it
     /// holds, whom it reported, its invites' pace.
     pub(crate) social: Mutex<Social>,
@@ -383,6 +385,16 @@ impl Session {
         let changed = *held != language;
         language.clone_into(&mut held);
         changed
+    }
+
+    /// The class revamps its client knows, by name ([`Session::set_revamps`]).
+    pub(crate) fn revamps(&self) -> Vec<String> {
+        lock(&self.revamps).clone()
+    }
+
+    /// Notes the class revamps its client said it knows, which its next world join reads.
+    pub(crate) fn set_revamps(&self, names: Vec<String>) {
+        *lock(&self.revamps) = names;
     }
 
     /// Whether its client marked itself offline ([`Session::set_hidden`]).
@@ -793,6 +805,7 @@ impl Registry {
             dnd: AtomicBool::new(false),
             hidden: AtomicBool::new(false),
             language: Mutex::new(libretrv_world::words::WordList::builtin().language.clone()),
+            revamps: Mutex::default(),
             social: Mutex::new(Social::default()),
             mutes: Mutex::new(Vec::new()),
             address: Mutex::new(None),
