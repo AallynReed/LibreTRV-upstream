@@ -1,18 +1,21 @@
 //! The Neon Ninja's revamp (data/revamps/neonninja.yaml holds every number here).
 //!
-//! The ramp: each energy sword puts a stack on the first enemy it hits, which raises all that enemy
-//! takes from the ninja ([`Sim::ramped`]). Another first enemy ends the stacks of the one before.
+//! - **The ramp**, here. Each energy sword puts a stack on the first enemy it hits, which raises all
+//!   that enemy takes from the ninja ([`Sim::ramped`]). Another first enemy ends the stacks of the
+//!   one before.
+//! - **Final Technique**, its slashes and its clones: [`super::technique`].
 //!
-//! Nothing here runs for a ninja with the game's kit: the ramp's sword is a prefab of the revamp's
-//! own.
+//! Nothing here runs for a ninja with the game's kit: the ramp's sword and the technique are
+//! prefabs of the revamp's own.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use libretrv_content::revamp::{NeonNinja, Ramp, Revamp};
-use libretrv_content::tables::Prefabs;
+use libretrv_content::tables::{AbilityUses, Prefabs};
 
+use super::technique::{Technique, TechniqueKit};
 use crate::error::WorldError;
 use crate::events::{EntityId, Outgoing, WorldEvent};
 use crate::instance::Sim;
@@ -26,12 +29,16 @@ pub struct NinjaKit {
     ramp: Ramp,
     /// The energy sword, the bullet that brings the ramp.
     sword: String,
+    /// Final Technique.
+    pub(super) technique: TechniqueKit,
 }
 
 impl NinjaKit {
-    /// The kit of the ninja's revamp among `revamps`, over `prefabs`; `None` without one.
+    /// The kit of the ninja's revamp among `revamps`, over `abilities` and `prefabs`; `None`
+    /// without one.
     pub(crate) fn of(
         revamps: &[Arc<Revamp>],
+        abilities: &AbilityUses,
         prefabs: &Prefabs,
     ) -> Result<Option<Self>, WorldError> {
         let Some(revamp) = revamps.iter().find(|revamp| revamp.class() == CLASS) else {
@@ -45,22 +52,29 @@ impl NinjaKit {
         Ok(Some(Self {
             ramp: numbers.ramp,
             sword,
+            technique: TechniqueKit::of(revamp, numbers.final_technique, abilities, prefabs)?,
         }))
+    }
+
+    /// Whether `ability` is Final Technique, whose cooldown begins at its release.
+    pub(crate) fn is_technique(&self, ability: &str) -> bool {
+        self.technique.ability == ability
     }
 }
 
 /// The content lacks `what`, which the revamp names.
-fn lacks(what: &str) -> WorldError {
+pub(super) fn lacks(what: &str) -> WorldError {
     WorldError::InvalidContent(format!("the ninja's revamp needs {what}"))
 }
 
-/// The ramps in an instance.
+/// The ramps and the techniques under way in an instance.
 #[derive(Debug, Default)]
 pub(crate) struct Ninjas {
     /// The stacks each ninja has on each enemy.
     ramps: BTreeMap<(EntityId, EntityId), Stacks>,
     /// The enemy each ninja's energy swords last hit first.
     swords: BTreeMap<EntityId, EntityId>,
+    pub(super) techniques: Vec<Technique>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -114,7 +128,12 @@ impl Sim {
     }
 
     /// One more stack of `ninja`'s on `enemy`, which lives.
-    fn add_stack(&mut self, ninja: EntityId, enemy: EntityId, now: Instant) -> Vec<Outgoing> {
+    pub(super) fn add_stack(
+        &mut self,
+        ninja: EntityId,
+        enemy: EntityId,
+        now: Instant,
+    ) -> Vec<Outgoing> {
         let Some(ramp) = self.content.ninja.as_ref().map(|kit| &kit.ramp) else {
             return Vec::new();
         };
@@ -149,7 +168,7 @@ impl Sim {
     }
 
     /// Whether `id` is a creature or a player that lives, rather than a chest or a fuse.
-    fn is_enemy(&self, id: EntityId) -> bool {
+    pub(super) fn is_enemy(&self, id: EntityId) -> bool {
         let creature = self.ents.brain.contains_key(&id) || self.ents.session.contains_key(&id);
         creature && !self.ents.dead(id)
     }

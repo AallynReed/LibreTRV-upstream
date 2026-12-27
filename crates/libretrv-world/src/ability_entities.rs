@@ -32,6 +32,7 @@ use crate::traps::lob;
 
 pub(crate) use beam::Fall;
 use contact::{Flown, Walk};
+pub(crate) use dash::meets_line;
 pub use minion::MinionView;
 pub(crate) use minion::{DEATH_LINGER, Minion, NO_LOOT};
 use sweep::{Body, Core};
@@ -577,6 +578,9 @@ pub(crate) struct EntitySpawn {
     /// Whether its birth and removal are sent to no one: set for an entity in a mob's chain that a
     /// 0x140 lists.
     pub(crate) untold: bool,
+    /// The players told of its birth and removal; `None` for those told of its caster's
+    /// (`Sim::told_of_cast`).
+    pub(crate) told: Option<Vec<SessionId>>,
     /// The tags its spawner adds to a minion's tags, its birth's 0xD4 f1: [`NO_LOOT`] for a 0x11A
     /// of f9 false in a player's chain.
     pub(crate) tags: Vec<String>,
@@ -618,6 +622,7 @@ impl EntitySpawn {
             mob: false,
             shot: false,
             untold: false,
+            told: None,
             tags: Vec::new(),
             fishing: None,
         }
@@ -2549,7 +2554,8 @@ impl Sim {
         let told: Vec<SessionId> = if spawn.untold {
             Vec::new()
         } else {
-            self.told_of_cast(spawn.caster)
+            let told = spawn.told.clone();
+            told.unwrap_or_else(|| self.told_of_cast(spawn.caster))
         };
         let sheet = prefab.is_body().then(|| minion::sheet_of(prefab));
         let birth = Birth::Ability {

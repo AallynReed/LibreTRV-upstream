@@ -126,7 +126,7 @@ pub(crate) struct Sim {
     pub(crate) pools: BTreeMap<crate::geom::BlockPos, crate::fishing::PoolLeft>,
     /// Its holders' fuel pools ([`crate::fuel`]).
     pub(crate) fuel: crate::fuel::Fuel,
-    /// The revamped ninjas' ramps ([`crate::revamps::neonninja`]).
+    /// The revamped ninjas' ramps and slashes ([`crate::revamps::neonninja`]).
     pub(crate) ninjas: crate::revamps::neonninja::Ninjas,
     /// The A* pops its brains' walks take a tick ([`crate::walks::Budget`]).
     pub(crate) walks: crate::walks::Budget,
@@ -618,7 +618,7 @@ impl Instance {
         path: &str,
         way: ([f32; 3], [f32; 3]),
         now: Instant,
-    ) -> Vec<Outgoing> {
+    ) -> (Vec<Outgoing>, Vec<EntityId>) {
         let (sim, blocks) = self.sim_and_blocks();
         sim.dash(&blocks, owner, path, way, now)
     }

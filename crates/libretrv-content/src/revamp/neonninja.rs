@@ -48,10 +48,13 @@ pub struct FinalTechnique {
     pub first: f32,
     /// How long one slash comes after another, in seconds.
     pub apart: f32,
+    /// How long a slash takes to cross, in seconds, as the original client is shown it.
+    pub crosses: f32,
     /// A slash's damage as a share of the thrown star's.
     pub share: f32,
-    /// The hits of the star at one, two and three stars: prefabs whose damage over time begins
-    /// with it.
+    /// The throw of the stars, whose fuel and tiers count for a slash too.
+    pub throw: String,
+    /// The star's hit at each tier of the throw: prefabs whose damage over time begins with it.
     pub stars: Vec<String>,
     /// What an enemy that is not a slash's target takes of it, as a share.
     pub collateral: f32,
@@ -68,6 +71,8 @@ pub struct FinalTechnique {
     pub draws: u32,
     /// The clone left where the last slash on an enemy ends.
     pub clone: String,
+    /// The effect of the class gem, with which slashes add to the ramp and gain by it.
+    pub gem: String,
 }
 
 impl FinalTechnique {

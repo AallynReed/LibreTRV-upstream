@@ -2610,6 +2610,40 @@ impl WorldHost {
                 };
                 one(ramp.to_raw())
             }
+            WorldEvent::EnemiesMarked {
+                ninja,
+                marked,
+                slashes,
+            } => {
+                let marked = revamp::Marked {
+                    ninja: ninja.0,
+                    enemies: marked.iter().map(|enemy| enemy.0).collect(),
+                    slashes: *slashes,
+                };
+                one(marked.to_raw())
+            }
+            WorldEvent::Slashed {
+                ninja,
+                enemy,
+                from,
+                to: end,
+                number,
+                of,
+                last,
+                at: due,
+            } => {
+                let slash = revamp::Slash {
+                    ninja: ninja.0,
+                    enemy: enemy.0,
+                    number: *number,
+                    of: *of,
+                    last: *last,
+                    at: at(*due),
+                    from: *from,
+                    to: *end,
+                };
+                one(slash.to_raw())
+            }
             WorldEvent::MinionSpawned(view) => one(self.minion_birth(view, to)),
             WorldEvent::MinionActivated { minion } => one(protocol::object_activation(
                 minion.0,

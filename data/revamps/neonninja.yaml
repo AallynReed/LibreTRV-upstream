@@ -37,9 +37,12 @@ numbers:
     # Seconds from the dash to the first slash, and from one to the next.
     first: 0.15
     apart: 0.1
+    # Seconds a slash takes to cross, as the original client is shown it.
+    crosses: 0.1
     # A slash deals this share of the thrown star's hit, by the stars held at the release (none
-    # counts as one), which it uses up.
+    # counts as one), which it uses up: the throw's own tiers, and the hit of each.
     share: 0.7
+    throw: abilities/neonninja/shadow_flip_effect_shoot_big
     stars:
       - abilities/neonninja/shadow_flip_effect_big_bullet_1_effect_damage
       - abilities/neonninja/shadow_flip_effect_big_bullet_2_effect_damage
@@ -58,6 +61,9 @@ numbers:
     draws: 8
     # Left where the last slash on each enemy ends.
     clone: abilities/neonninja/shadow_flip_effect_decoy
+    # With what the class gem puts on its wearer, each slash adds a stack of the ramp to its enemy
+    # and gains by those there; each enemy then keeps its own.
+    gem: abilities/gems/neonninja_swap_shuriken_to_big_shuriken
 
 prefabs:
   energy_blade:

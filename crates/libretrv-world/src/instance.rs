@@ -290,6 +290,8 @@ pub(crate) struct Player {
     /// mob takes it as a target, chases it, swings at it or shoots it (nobody
     /// is hurt before the client has loaded).
     pub(crate) loading: bool,
+    /// Whether its client knows the class revamps in force ([`crate::PlayerSeed::knows_revamps`]).
+    pub(crate) knows_revamps: bool,
     /// Its energy ([`crate::energy`]), reached through [`Player::energy`], which regenerates it
     /// first: full at its join (a transfer's too), regenerated at each tick of its
     /// instance, and left as it was at its respawn.
@@ -535,6 +537,8 @@ pub(crate) struct Arrival {
     pub(crate) unbound: BTreeSet<i64>,
     /// Whether its client is still loading the world ([`crate::PlayerSeed::loading`]).
     pub(crate) loading: bool,
+    /// [`crate::PlayerSeed::knows_revamps`].
+    pub(crate) knows_revamps: bool,
     /// Its profession skills and histories ([`crate::PlayerSeed::crafting`]), no craft.
     pub(crate) crafting: Crafting,
 }
@@ -1824,6 +1828,7 @@ impl Instance {
             stats,
             unbound: arrival.unbound,
             loading: arrival.loading,
+            knows_revamps: arrival.knows_revamps,
             energy,
             cooldowns: Cooldowns::new(),
             prediction: Prediction::new(entity.0),
@@ -5696,6 +5701,7 @@ impl Instance {
         events.extend(crate::live_plants::tick(self, now));
         let (sim, blocks) = self.sim_and_blocks();
         sim.flights(&blocks, now, &mut events);
+        events.extend(sim.tick_techniques(&blocks, now));
         events.extend(sim.tick_ramps(now));
         // A dungeon's boss that fell is looked for there ([`Instance::clear_if_won`]).
         self.runs.fallen.extend(fallen);

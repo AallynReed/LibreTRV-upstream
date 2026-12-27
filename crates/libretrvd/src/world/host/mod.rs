@@ -2482,6 +2482,7 @@ impl WorldHost {
         let titles = self.titles_at_join(store, join.account);
         self.tell_titles(join.account, &titles);
         let revamps = self.revamps_known(&join.seat, &join.revamps);
+        let seed = seed.with_revamps_known(revamps.len() == self.registry.content().revamps.len());
         let revamped = !revamps.is_empty();
         let events = self.registry.join(store, join.world, join.session, seed)?;
         let (follower, events) =

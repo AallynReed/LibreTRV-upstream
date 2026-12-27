@@ -359,6 +359,8 @@ pub(crate) enum Rolls<'a> {
     Own,
     /// None, every roll 1.0: a mob's swing or bullet.
     Never,
+    /// These, from the place on, in the order they are asked for: one roll for several targets.
+    Given(&'a [f32], usize),
 }
 
 impl Rolls<'_> {
@@ -368,6 +370,10 @@ impl Rolls<'_> {
             Self::With(dice) => dice.unit(),
             Self::Own => own.unit(),
             Self::Never => 1.0,
+            Self::Given(rolls, next) => {
+                *next += 1;
+                rolls.get(*next - 1).copied().unwrap_or(1.0)
+            }
         }
     }
 }

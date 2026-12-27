@@ -1694,6 +1694,29 @@ pub enum WorldEvent {
         /// When they go unless another comes; `None` with none.
         until: Option<Instant>,
     },
+    /// A revamped ninja's Final Technique hit these on its dash, and `slashes` slashes through them
+    /// are to come: to the players whose clients know the revamp.
+    EnemiesMarked {
+        ninja: EntityId,
+        marked: Vec<EntityId>,
+        slashes: u32,
+    },
+    /// A slash of a Final Technique, ahead of its hits, to the players whose clients know the
+    /// revamp; the others are shown a bullet along it.
+    Slashed {
+        ninja: EntityId,
+        /// Who it is for, in its middle.
+        enemy: EntityId,
+        from: [f32; 3],
+        to: [f32; 3],
+        /// Which of the slashes it is, from 1, and of how many.
+        number: u32,
+        of: u32,
+        /// Whether it is the last on this enemy, whose clone then stands at `to`.
+        last: bool,
+        /// When it was due, a tick at most before it is told.
+        at: Instant,
+    },
     /// A bullet or an ability entity went, where it was:
     /// `WORLD_ENTITY_POSITION`.
     AbilityEntityGone {

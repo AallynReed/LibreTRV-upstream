@@ -62,6 +62,112 @@ impl Held<'_> {
     }
 }
 
+/// The enemies a Final Technique's dash hit, sent on the world connection at its release: `{0: the
+/// ninja's entity, 1: the list of theirs, 2: how many slashes through them are to come}`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Marked {
+    pub ninja: u64,
+    pub enemies: Vec<u64>,
+    pub slashes: u32,
+}
+
+impl Marked {
+    pub const TYPE_ID: u32 = 0x5256_0002;
+
+    #[must_use]
+    pub fn to_raw(&self) -> RawMessage {
+        let enemies = self
+            .enemies
+            .iter()
+            .map(|&enemy| RawField::uint(0, enemy).value);
+        RawMessage {
+            type_id: Self::TYPE_ID,
+            fields: vec![
+                RawField::uint(0, self.ninja),
+                RawField::list(1, enemies.collect()),
+                RawField::uint(2, u64::from(self.slashes)),
+            ],
+        }
+    }
+
+    /// Reads one; `None` for another message or one that lacks a field.
+    #[must_use]
+    pub fn from_raw(message: &RawMessage) -> Option<Self> {
+        let held = Held((message.type_id == Self::TYPE_ID).then_some(message)?);
+        let enemies = held.value(1)?.as_list()?.iter();
+        let enemies = enemies.map(|enemy| u64::try_from(enemy.as_int()?).ok());
+        Some(Self {
+            ninja: held.uint(0)?,
+            enemies: enemies.collect::<Option<_>>()?,
+            slashes: held.uint(2)?,
+        })
+    }
+}
+
+/// One slash of a Final Technique, sent on the world connection as it comes, ahead of the messages
+/// of its hits: `{0: the ninja's entity, 1: the enemy's it is for, 2: which slash, from 1, 3: of
+/// how many, 4: whether it is the last on this enemy, 5: when it was due, on the world's clock in
+/// seconds, 6: from where to where, six little-endian f32}`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Slash {
+    pub ninja: u64,
+    /// The enemy in its middle.
+    pub enemy: u64,
+    pub number: u32,
+    pub of: u32,
+    /// Whether it is the last on its enemy, whose clone then stands under `to`.
+    pub last: bool,
+    pub at: f64,
+    pub from: [f32; 3],
+    pub to: [f32; 3],
+}
+
+impl Slash {
+    pub const TYPE_ID: u32 = 0x5256_0003;
+
+    #[must_use]
+    pub fn to_raw(&self) -> RawMessage {
+        let line = self.from.iter().chain(&self.to);
+        let line: Vec<u8> = line.flat_map(|axis| axis.to_le_bytes()).collect();
+        RawMessage {
+            type_id: Self::TYPE_ID,
+            fields: vec![
+                RawField::uint(0, self.ninja),
+                RawField::uint(1, self.enemy),
+                RawField::uint(2, u64::from(self.number)),
+                RawField::uint(3, u64::from(self.of)),
+                RawField::uint(4, u64::from(self.last)),
+                RawField::f64(5, self.at),
+                RawField::bytes(6, line),
+            ],
+        }
+    }
+
+    /// Reads one; `None` for another message or one that lacks a field.
+    #[must_use]
+    pub fn from_raw(message: &RawMessage) -> Option<Self> {
+        let held = Held((message.type_id == Self::TYPE_ID).then_some(message)?);
+        let line = held.value(6)?.as_bytes()?;
+        let (axes, []) = line.as_chunks::<4>() else {
+            return None;
+        };
+        let axes: Vec<f32> = axes.iter().map(|axis| f32::from_le_bytes(*axis)).collect();
+        let [a, b, c, d, e, f] = axes[..] else {
+            return None;
+        };
+        Some(Self {
+            ninja: held.uint(0)?,
+            enemy: held.uint(1)?,
+            number: held.uint(2)?,
+            of: held.uint(3)?,
+            last: held.uint::<u8>(4)? != 0,
+            at: held.seconds(5)?,
+            from: [a, b, c],
+            to: [d, e, f],
+        })
+    }
+}
+
 /// How many stacks of the ramp a ninja has on an enemy now, sent to its own player alone on the
 /// world connection: `{0: the ninja's entity, 1: the enemy's, 2: the stacks, 0 for none any more,
 /// 3: when they go unless another comes, on the world's clock in seconds, left out with none}`.
@@ -150,6 +256,26 @@ mod tests {
     #[test]
     fn world_messages_read_as_written() {
         let again = |message: RawMessage| RawMessage::parse(message.encode().unwrap()).unwrap();
+        let marked = Marked {
+            ninja: 41,
+            enemies: vec![1, 70_000, 0],
+            slashes: 15,
+        };
+        let slash = Slash {
+            ninja: 41,
+            enemy: 70_000,
+            number: 1,
+            of: 15,
+            last: true,
+            at: 12.25,
+            from: [1.5, -2.0, 3.0],
+            to: [4.0, 5.0, -6.5],
+        };
+        assert_eq!(
+            Marked::from_raw(&again(marked.to_raw())),
+            Some(marked.clone())
+        );
+        assert_eq!(Slash::from_raw(&again(slash.to_raw())), Some(slash.clone()));
         for until in [Some(4.5), None] {
             let ramp = Ramp {
                 ninja: 41,
@@ -159,5 +285,9 @@ mod tests {
             };
             assert_eq!(Ramp::from_raw(&again(ramp.to_raw())), Some(ramp));
         }
+        assert_eq!(Slash::from_raw(&marked.to_raw()), None);
+        let mut cut = slash.to_raw();
+        cut.fields.pop();
+        assert_eq!(Slash::from_raw(&cut), None);
     }
 }

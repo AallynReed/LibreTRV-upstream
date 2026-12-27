@@ -552,9 +552,9 @@ impl WorldContent {
         self
     }
 
-    /// This content with `revamps` in force over its prefabs.
+    /// This content with `revamps` in force over its abilities and prefabs.
     pub fn with_revamps(mut self, revamps: Vec<Arc<Revamp>>) -> Result<Self, WorldError> {
-        self.ninja = NinjaKit::of(&revamps, &self.prefabs)?;
+        self.ninja = NinjaKit::of(&revamps, &self.abilities, &self.prefabs)?;
         self.revamps = revamps;
         Ok(self)
     }
@@ -816,7 +816,7 @@ impl WorldContent {
             claims = claims.len(),
             "world content loaded from the install"
         );
-        let ninja = NinjaKit::of(install.revamps(), &prefabs)?;
+        let ninja = NinjaKit::of(install.revamps(), &abilities, &prefabs)?;
         let mut content = Self {
             blocks,
             classes,
