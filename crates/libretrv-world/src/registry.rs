@@ -333,6 +333,9 @@ pub struct PlayerSeed {
     /// Whether the player receives map columns (trvd: a player with a map-data connection; a
     /// puppet has none).
     pub columns: bool,
+    /// Whether the player's client said it knows portals (OpenTRV; the original never does): it is
+    /// told of every cornerstone slot ([`crate::slots_known`]). False by [`PlayerSeed::new`].
+    pub portals: bool,
     /// The player's progress in its classes ([`crate::progress`]), from the host's records; a
     /// class it lacks starts at [`Progress::START`]. Empty by [`PlayerSeed::new`].
     pub progress: BTreeMap<ClassId, Progress>,
@@ -395,6 +398,7 @@ impl PlayerSeed {
             pvp_mastery: 0,
             privilege: 0,
             columns: true,
+            portals: false,
             progress: BTreeMap::new(),
             subclasses: BTreeMap::new(),
             inventory: Inventory::new(),
@@ -445,6 +449,13 @@ impl PlayerSeed {
     #[must_use]
     pub fn with_columns(mut self, columns: bool) -> Self {
         self.columns = columns;
+        self
+    }
+
+    /// This seed with a client that knows portals or not (see [`PlayerSeed::portals`]).
+    #[must_use]
+    pub fn with_portals(mut self, portals: bool) -> Self {
+        self.portals = portals;
         self
     }
 
@@ -3279,6 +3290,7 @@ impl Registry {
                 health: Health::full(max_health),
                 death: None,
                 columns: seed.columns,
+                portals: seed.portals,
                 progress: seed.progress,
                 subclasses: seed.subclasses,
                 inventory,
@@ -5840,7 +5852,8 @@ impl Registry {
             .plots()
             .find(|view| view.owner == Some(owner))
             .map(|view| view.id);
-        let settings = CornerstoneSettings::load(store, owner)?;
+        let known = self.slots_known(session);
+        let settings = CornerstoneSettings::load(store, owner)?.known_to(known);
         let mut events = Vec::new();
         let mut taken = None;
         if let Some(picked) = self.pick_up(store, world, owner, true) {
@@ -6211,8 +6224,16 @@ impl Registry {
         })
     }
 
+    /// How many cornerstone slots the client of `session`'s player knows ([`crate::slots_known`]).
+    #[must_use]
+    pub fn slots_known(&self, session: SessionId) -> usize {
+        let player = (self.located(session).ok()).and_then(|(_, i)| i.player_state(session));
+        cornerstone::slots_known(player.is_some_and(|player| player.portals))
+    }
+
     /// The player's cornerstone settings change to `settings` (trvd: its slot events) and are
-    /// stored in its profile.
+    /// stored in its profile. A selected slot its client doesn't know stays selected until it
+    /// chooses another.
     pub fn set_cornerstone_settings(
         &mut self,
         store: &mut Store,
@@ -6221,10 +6242,21 @@ impl Registry {
         now: Instant,
     ) -> Result<Vec<Outgoing>, WorldError> {
         let (world, owner) = self.account_in(session)?;
-        if usize::from(settings.slot) >= cornerstone::SLOTS {
+        let known = self.slots_known(session);
+        if usize::from(settings.slot) >= known {
             return Err(CornerstoneRejection::NoSlot(settings.slot).into());
         }
-        let stored = serde_json::to_value(settings).expect("two plain fields serialize");
+        let stored = CornerstoneSettings::load(store, owner)?;
+        let kept = if stored.known_to(known).slot == settings.slot {
+            stored.slot
+        } else {
+            settings.slot
+        };
+        let stored = CornerstoneSettings {
+            slot: kept,
+            ..settings
+        };
+        let stored = serde_json::to_value(stored).expect("two plain fields serialize");
         (store.profile()).set_extras(owner, &[(cornerstone::SETTINGS_KEY, &stored)])?;
         let instance = self.located_mut(session)?;
         let mut events = instance.set_cornerstone_damage(owner, settings.damageable);
@@ -6249,7 +6281,7 @@ impl Registry {
         now: Instant,
     ) -> Result<Vec<Outgoing>, WorldError> {
         let (world, owner) = self.account_in(session)?;
-        if usize::from(slot) >= cornerstone::SLOTS {
+        if usize::from(slot) >= self.slots_known(session) {
             return Err(CornerstoneRejection::NoSlot(slot).into());
         }
         let (_, instance) = self.located(session)?;
@@ -6428,6 +6460,7 @@ impl Registry {
                     ..death
                 }),
                 columns: player.columns,
+                portals: player.portals,
                 progress: player.progress,
                 subclasses: player.subclasses,
                 inventory: player.inventory,

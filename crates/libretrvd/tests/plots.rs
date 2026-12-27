@@ -389,6 +389,20 @@ fn builder_with_slots(store: &mut Store) {
         .unwrap();
 }
 
+/// [`builder_with_a_build`], with [`SLOT_1`] saved in its fifth slot, which is selected.
+fn builder_with_the_fifth(store: &mut Store) {
+    let account = builder_with_a_build(store);
+    save_glass(store, account, 4, &[SLOT_1]);
+    let meta = ProfileMeta {
+        active_class_id: None,
+        extra: Some(json!({ "cornerstone": { "slot": 4 } })),
+    };
+    store
+        .profile()
+        .upsert_profile_meta_local(account, &meta)
+        .unwrap();
+}
+
 /// The builder allowed, with its build saved as its cornerstone's first revision; its account.
 fn builder_with_a_build(store: &mut Store) -> AccountId {
     let admin = Actor::Admin { uid: 0, pid: 1 };
@@ -747,6 +761,45 @@ async fn newcomer_sees_cornerstone() {
     assert_eq!(info.get(0, 3), Some(&Val::Int(LOTS[0].facing.into())));
     assert_eq!(info.get(0, 5), Some(&Val::I64(builder.entity as i64)));
     assert_eq!((held.get(0, 1), held.get(0, 2)), (None, None), "owner only");
+}
+
+/// A client that says nothing of the fifth slot is told of four with the fifth selected: the first
+/// is, and its claim raises that one's build.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fifth_slot_unknown_to_client() {
+    let harness = hub_with(Some(Box::new(builder_with_the_fifth))).await;
+    let mut builder = enter(&harness, BUILDER, "builder@example.invalid", 71).await;
+    let blob = builder.loaded.field(2).unwrap().value.as_bytes().unwrap();
+    let own = EntityView::parse(blob).unwrap();
+    let held = own.component(protocol::CORNERSTONES_COMPONENT).unwrap();
+    let Some(Val::Map(slots)) = held.get(0, 1) else {
+        panic!("no slots");
+    };
+    let slots: Vec<u64> = slots.iter().map(|(slot, _)| *slot).collect();
+    assert_eq!(slots, [0, 1, 2, 3]);
+    assert_eq!(held.get(0, 2), Some(Val::Int(0)));
+    assert_eq!(held.get(0, 3), Some(Val::List(vec![Val::Int(1); 4])));
+
+    let plots = entered(&mut builder).await;
+    move_to(&mut builder, NEAR[0], 1.0).await;
+    let actor = builder.entity;
+    builder.world.send(&claim(actor, plots[0], 1)).await;
+    let [x, z] = LOTS[0].origin;
+    let cells = next_change(&mut builder.mapdata).await;
+    let cells: Vec<[i32; 3]> = cells.into_iter().map(|(at, _)| at).collect();
+    assert_eq!(cells, [[x + 5, LOTS[0].floor, z + 10]]);
+
+    // It can neither name nor choose the fifth: only the choice is answered, with what is kept.
+    let event = |name, params: &[Param]| client_event(actor, name, params, None);
+    let den = Param::Text(b"Zq Den".to_vec().into());
+    let rename = event("SetCornerstoneName", &[Param::Int(4), den]);
+    builder.world.send(&rename).await;
+    let choose = event("SetCurrentSlot", &[Param::Uint(4)]);
+    builder.world.send(&choose).await;
+    let run = answer(&mut builder.world, actor).await;
+    let held = held_of(&run);
+    assert_eq!(held.get(0, 2), Some(Val::Int(0)));
+    assert!(held.patch(0, 1).is_none());
 }
 
 /// The cells of the next `MAPDATA_BLOCK_CHANGE` on `mapdata`, each with its kind.

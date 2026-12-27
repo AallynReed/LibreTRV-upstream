@@ -43,9 +43,19 @@ pub const LOT_DIMS: [u32; 3] = [
     LOT_EDGE as u32,
 ];
 
-/// The cornerstone slots a player has (component 0x96 f3 holds four flags,
-/// `FUN_140756080`).
-pub const SLOTS: usize = 4;
+/// The cornerstone slots a player has.
+pub const SLOTS: usize = 5;
+
+/// The slots the original client knows, the first ones (component 0x96 f3 holds four flags,
+/// `FUN_140756080`): a client that says nothing of the fifth is told of these alone.
+pub const CLIENT_SLOTS: usize = 4;
+
+/// The slots a client is told of, `portals` when it said it knows portals
+/// ([`crate::PlayerSeed::portals`]).
+#[must_use]
+pub fn slots_known(portals: bool) -> usize {
+    if portals { SLOTS } else { CLIENT_SLOTS }
+}
 
 /// The chunks of a lot's column, each relit once its plot is ready (`FUN_140755390`).
 pub const LIT_CHUNKS: u32 = (COLUMN_HEIGHT / COLUMN_EDGE) as u32;
@@ -72,6 +82,17 @@ impl CornerstoneSettings {
             .ok()
             .filter(|settings| usize::from(settings.slot) < SLOTS)
             .unwrap_or_default())
+    }
+
+    /// The settings as a client that knows `slots` slots has them: with one it doesn't know
+    /// selected, the first is selected for it, and that one's build is placed.
+    #[must_use]
+    pub fn known_to(self, slots: usize) -> Self {
+        let known = usize::from(self.slot) < slots;
+        Self {
+            slot: if known { self.slot } else { 0 },
+            ..self
+        }
     }
 }
 

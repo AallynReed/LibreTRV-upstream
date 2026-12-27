@@ -724,8 +724,8 @@ pub enum CornerstoneCommand {
         #[arg(value_parser = quiet::<AccountRef>())]
         account: AccountRef,
         file: PathBuf,
-        /// The slot, 0 to 3; the player's selected slot without it.
-        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u8).range(0..=3))]
+        /// The slot, 0 to 4; the player's selected slot without it.
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u8).range(0..i64::from(libretrv_admin::CORNERSTONE_SLOTS)))]
         slot: Option<u8>,
     },
 }

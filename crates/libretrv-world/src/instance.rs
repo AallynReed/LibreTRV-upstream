@@ -259,6 +259,8 @@ pub(crate) struct Player {
     pub(crate) hit_window: Option<Instant>,
     /// Whether it receives map columns ([`crate::PlayerSeed::columns`]).
     pub(crate) columns: bool,
+    /// Whether its client knows portals ([`crate::PlayerSeed::portals`]).
+    pub(crate) portals: bool,
     /// Its death, while it is dead ([`crate::combat`]), which is exactly while its vitals are at 0:
     /// `Sim::wound` begins it, a transfer carries it and only the respawn ends it.
     pub(crate) death: Option<Death>,
@@ -524,6 +526,8 @@ pub(crate) struct Arrival {
     pub(crate) death: Option<Death>,
     /// Whether it receives map columns ([`crate::PlayerSeed::columns`]).
     pub(crate) columns: bool,
+    /// Whether its client knows portals ([`crate::PlayerSeed::portals`]).
+    pub(crate) portals: bool,
     /// Its progress in its classes ([`crate::PlayerSeed::progress`]).
     pub(crate) progress: BTreeMap<ClassId, Progress>,
     /// Its subclasses ([`crate::PlayerSeed::subclasses`]).
@@ -1824,6 +1828,7 @@ impl Instance {
             last_save: None,
             hit_window: None,
             columns: arrival.columns,
+            portals: arrival.portals,
             death: arrival.death,
             died_at: None,
             last_fired: Vec::new(),

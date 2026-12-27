@@ -41,6 +41,9 @@ pub const PUPPET_WANDER_MAX: f32 = 32.0;
 /// Most items one `inventory.grant` gives.
 pub const GRANT_MAX: u32 = 1_000_000;
 
+/// The cornerstone slots an account has (`libretrv_world::SLOTS`).
+pub const CORNERSTONE_SLOTS: u8 = 5;
+
 /// The highest rarity `gear.grant` takes: 31, Mystic5, the last of the exe's `KItemRarity`.
 pub const RARITY_MAX: u32 = 31;
 
@@ -1404,7 +1407,7 @@ pub struct CornerstoneImportParams {
     pub name: String,
     /// The file's text: the caller reads the file, so trvd never opens a path it is sent.
     pub text: String,
-    /// The slot, 0 to 3; the account's selected slot without it.
+    /// The slot, 0 to 4; the account's selected slot without it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slot: Option<u8>,
 }
@@ -3181,8 +3184,10 @@ impl Request {
             Self::WorldPlaceObject(params) if params.rotation.is_some_and(|r| r > 3) => {
                 Err(InvalidValue::new("rotation must be 0 to 3 quarter turns"))
             }
-            Self::CornerstoneImport(params) if params.slot.is_some_and(|slot| slot > 3) => {
-                Err(InvalidValue::new("slot must be 0 to 3"))
+            Self::CornerstoneImport(params)
+                if params.slot.is_some_and(|slot| slot >= CORNERSTONE_SLOTS) =>
+            {
+                Err(InvalidValue::new("slot must be 0 to 4"))
             }
             Self::CornerstoneImport(params) => check_free_text("name", &params.name),
             Self::TowerRun(params)
@@ -5020,7 +5025,7 @@ mod tests {
         assert!(place("faesanctuary").is_ok() && place("lair").is_ok());
         assert!(place("lair/candy/cookie").is_ok() && place("lair//cookie").is_err());
         assert!(place("").is_err() && place("../x").is_err() && place(&"k".repeat(65)).is_err());
-        // A cornerstone import names a slot of 0 to 3 and its file by printable text.
+        // A cornerstone import names a slot of 0 to 4 and its file by printable text.
         let import = |name: &str, slot| {
             Request::CornerstoneImport(CornerstoneImportParams {
                 account: AccountRef::Id(AccountId(1)),
@@ -5030,8 +5035,8 @@ mod tests {
             })
             .validate()
         };
-        assert!(import("hut.jsonl", Some(3)).is_ok() && import("hut.jsonl", None).is_ok());
-        assert!(import("hut.jsonl", Some(4)).is_err() && import("", None).is_err());
+        assert!(import("hut.jsonl", Some(4)).is_ok() && import("hut.jsonl", None).is_ok());
+        assert!(import("hut.jsonl", Some(5)).is_err() && import("", None).is_err());
         assert!(import("hut\n.jsonl", None).is_err());
         assert!(xp(1).is_ok() && xp(XP_GRANT_MAX).is_ok());
         assert!(level(1).is_ok() && level(CLASS_LEVEL_MAX).is_ok());

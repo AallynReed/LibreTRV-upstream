@@ -6,8 +6,8 @@ use std::time::Instant;
 use libretrv_codec::RawMessage;
 use libretrv_store::{AccountId, SLOT_NAME_MAX, Store, WorldKind};
 use libretrv_world::{
-    BlockPos, CornerstoneSettings, EntityId, PlotSpec, PlotState, PlotView, SLOTS, SessionId,
-    WorldEvent,
+    BlockPos, CLIENT_SLOTS, CornerstoneSettings, EntityId, PlotSpec, PlotState, PlotView, SLOTS,
+    SessionId, WorldEvent,
 };
 use tracing::{debug, error, warn};
 
@@ -99,11 +99,13 @@ impl WorldHost {
         else {
             return;
         };
-        let in_range = |slot: i64| u8::try_from(slot).ok().filter(|&s| usize::from(s) < SLOTS);
+        let known = self.registry.slots_known(session);
+        let in_range = |slot: i64| u8::try_from(slot).ok().filter(|&s| usize::from(s) < known);
         let settings = CornerstoneSettings::load(store, account).unwrap_or_else(|error| {
             warn!(%account, %error, "the cornerstone settings could not be read");
             CornerstoneSettings::default()
         });
+        let settings = settings.known_to(known);
         let mut change = |store: &mut Store, wanted: CornerstoneSettings| {
             let changed = self
                 .registry
@@ -167,7 +169,7 @@ impl WorldHost {
                 SlotAnswer::Named(slot, None)
             }
         };
-        let mut frame = vec![protocol::slot_answer(entity, answer)];
+        let mut frame = vec![protocol::slot_answer(entity, answer, known)];
         if let SlotAnswer::Damageable(damageable) = answer {
             frame.push(protocol::world_line(damageable_line(damageable)));
         }
@@ -219,10 +221,13 @@ impl WorldHost {
             warn!(%account, %error, "the cornerstone slots' names could not be read");
             Default::default()
         });
+        let session = self.session_of_account(account);
+        let known = session.map_or(CLIENT_SLOTS, |session| self.registry.slots_known(session));
         HeldCornerstones {
             placed: self.placed_plots(account),
             names,
-            settings,
+            settings: settings.known_to(known),
+            portals: known == SLOTS,
         }
     }
 

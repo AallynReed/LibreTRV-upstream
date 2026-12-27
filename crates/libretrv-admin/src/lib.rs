@@ -27,7 +27,7 @@ pub use grants::{
 pub use request::{
     AUDIT_TAIL_MAX, AccountAllowParams, AccountCollectionsParams, AccountParams,
     AccountPrivilegeParams, AccountResetProfileParams, AllowPendingParams, AuditTailParams,
-    CLASS_LEVEL_MAX, CollectionListParams, CollectionParams, CollectionsMode,
+    CLASS_LEVEL_MAX, CORNERSTONE_SLOTS, CollectionListParams, CollectionParams, CollectionsMode,
     CornerstoneImportParams, GEAR_LEVEL_MAX, GEM_LEVEL_MAX, GEM_TIER_MAX, GIVEN_STATS_MAX,
     GRANT_MAX, GearGrantParams, GearRestatParams, GemGrantParams, ITEM_SEARCH_MAX,
     ImportApplyParams, ImportSkipParams, InventoryGrantParams, InventoryRemoveParams,
