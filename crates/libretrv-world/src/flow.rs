@@ -657,7 +657,7 @@ impl Instance {
         }
         let cells: Vec<BlockPos> = changes.iter().map(|change| change.pos).collect();
         self.wake_liquids(&cells, Origin::Patch(holder));
-        self.tell_cells(changes, None)
+        self.to_all(&WorldEvent::BlocksChanged(changes))
     }
 
     /// Wakes the flow at `cells`, the disturbance `origin`. Each wakes with its six neighbours
@@ -743,7 +743,7 @@ impl Instance {
             pos,
             block: self.block_at(pos),
         });
-        self.tell_cells(changes.collect(), None)
+        self.to_all(&WorldEvent::BlocksChanged(changes.collect()))
     }
 
     /// The world sends the map columns at `origins`. Each of generated ground it never sent
@@ -915,7 +915,7 @@ impl Instance {
             pos,
             block: self.block_at(pos),
         };
-        Some(self.tell_cells(vec![change], None))
+        Some(self.to_all(&WorldEvent::BlocksChanged(vec![change])))
     }
 
     /// The flow's part of the tick at `now`. The cells due are looked at, within the budget, and
@@ -967,7 +967,7 @@ impl Instance {
                 pos,
                 block: self.block_at(pos),
             });
-            events.extend(self.tell_cells(changes.collect(), None));
+            events.extend(self.to_all(&WorldEvent::BlocksChanged(changes.collect())));
             events.extend(self.follow_flooded(&written, now));
         }
         self.flow.counts.evaluated = evaluated;
@@ -1283,7 +1283,6 @@ impl Instance {
     /// stands. It holds no object and is in no protected area.
     fn flowable(&self, pos: BlockPos, liquids: &Liquids) -> Option<Cell> {
         let free = pos.is_in(&self.config().bounds)
-            && !self.is_void(pos)
             && self.object_at(pos).is_none()
             && self.protection_at(pos).is_none();
         let base = self
@@ -1467,7 +1466,6 @@ impl Instance {
         // Open air or a plant, or the liquid flowing: a cell the sheet runs through.
         let runs = |at: BlockPos| {
             at.is_in(&bounds)
-                && !self.is_void(at)
                 && shows(at).is_some_and(|cell| {
                     open_kind(cell.kind)
                         || (cell.kind == row.flowing && liquids.level(liquid, cell).is_some())

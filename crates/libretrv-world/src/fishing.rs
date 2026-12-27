@@ -1510,8 +1510,7 @@ impl Instance {
     fn place_at(&self, pos: BlockPos) -> String {
         let ground = self.adventure_ground();
         let biome = ground.as_ref().and_then(|ground| {
-            let [x, _, z] = self.sim.ground_place(pos.to_array().map(|v| v as f32));
-            let zone = ground.zone_at(x.floor() as i32, z.floor() as i32)?;
+            let zone = ground.zone_at(pos.x, pos.z)?;
             Some(ground.recipe().zones.get(zone)?.biome.name())
         });
         biome.unwrap_or(self.kind().as_str()).to_owned()

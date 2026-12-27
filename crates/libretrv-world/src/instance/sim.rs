@@ -19,7 +19,6 @@ use crate::events::{EntityId, EntityIds, Outgoing, SessionId, WorldEvent};
 use crate::geom::Position;
 use crate::inventory::{ContainerKind, class_slot};
 use crate::motion::Blocks;
-use crate::pockets::Corner;
 use crate::stats::STAT_COUNT;
 use crate::terrain::TerrainGenerator;
 use crate::wear::BlockWear;
@@ -42,12 +41,6 @@ pub(crate) struct Sim {
     /// The adventure ground the world stands on, whose zones a `ZoneTag` condition reads
     /// ([`Sim::zone_at`]).
     pub(crate) ground: Option<Arc<crate::AdventureGround>>,
-    /// The hidden corner its owners' other builds stand in ([`crate::pockets`]), where it takes
-    /// cornerstones.
-    pub(crate) corner: Option<Corner>,
-    /// The homes of the pockets that stand, by their places: where each one's plot stands, which
-    /// the pocket's zone goes by.
-    pub(crate) homes: BTreeMap<u8, [f32; 3]>,
     /// Where players appear, which a knockout sends them to.
     pub(crate) spawn: Position,
     /// A run's rooms, whose arrivals a knockout and a respawn go to ([`Sim::comeback`]) and whose
@@ -174,8 +167,6 @@ impl Sim {
             level,
             world_type,
             ground,
-            corner: None,
-            homes: BTreeMap::new(),
             spawn: generator.spawn(),
             pads: super::pads_of(generator).cloned(),
             pvp,
@@ -225,7 +216,6 @@ impl Sim {
     /// The recipe's index of the zone of the adventure ground at `at`; `None` off one.
     pub(crate) fn zone_index_at(&self, at: [f32; 3]) -> Option<usize> {
         let ground = self.ground.as_deref()?;
-        let at = self.ground_place(at);
         ground.zone_at(at[0].floor() as i32, at[2].floor() as i32)
     }
 

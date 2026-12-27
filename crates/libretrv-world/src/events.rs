@@ -334,9 +334,6 @@ pub enum WorldEvent {
     /// ([`crate::Registry::show_objects`]) or in a map column it was just sent
     /// ([`WorldEvent::ColumnsDue`]).
     PlotShown(PlotView),
-    /// The pocket plot `plot`, which stood at `at`, is gone with its build ([`crate::pockets`]), for
-    /// those who hold its column.
-    PlotGone { plot: EntityId, at: [f32; 3] },
     /// A placed object went away.
     ObjectRemoved {
         id: ObjectId,

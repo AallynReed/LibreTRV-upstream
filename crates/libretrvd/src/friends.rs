@@ -855,10 +855,11 @@ pub(crate) async fn join(
     }
     let at = shared
         .host_of(other)
-        .call_world(move |_, host| host.position_of(host.session_of_account(other)?))
+        .call_world(move |_, host| host.whereabouts(other))
         .await
         .ok()
-        .flatten();
+        .flatten()
+        .map(|found| found.position.to_array());
     lock(&session.social)
         .invites
         .retain(|(from, _)| *from != other);

@@ -34,7 +34,7 @@ One tab per area; each card is one admin method, and every call's JSON result go
 | Players | Who is online and where, `!` commands, XP and levels, progression, mastery, wallet, claims, badges, titles, adventures, leaderboards, clubs, gardens, trades and the market |
 | Items | Item search, granting items, gear and gems, inventories, restat |
 | Collections | What an account owns, granting and removing |
-| Worlds | List, create, teleport, PvP, protection, dungeons, placed objects, cornerstone import and pockets, the hourly challenge, reset and regenerate |
+| Worlds | List, create, teleport, PvP, protection, dungeons, placed objects, cornerstone import, the hourly challenge, reset and regenerate |
 | Mobs | List, spawn, despawn, kill, titans, a run of one Shadow Tower room |
 | Puppets | Add, remove and drive test players; the load test ([runbook](runbooks/benchmark.md)) |
 

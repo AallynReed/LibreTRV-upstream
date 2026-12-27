@@ -41,9 +41,6 @@ pub const PUPPET_WANDER_MAX: f32 = 32.0;
 /// Most items one `inventory.grant` gives.
 pub const GRANT_MAX: u32 = 1_000_000;
 
-/// The cornerstone slots an account has (`libretrv_world::SLOTS`).
-pub const CORNERSTONE_SLOTS: u8 = 5;
-
 /// The highest rarity `gear.grant` takes: 31, Mystic5, the last of the exe's `KItemRarity`.
 pub const RARITY_MAX: u32 = 31;
 
@@ -110,7 +107,7 @@ pub const PVP_KILLS_MAX: u32 = 500;
 pub const PVP_MINUTES_MAX: u32 = 60;
 
 /// Every method name, as it appears on the wire.
-pub const METHODS: [&str; 149] = [
+pub const METHODS: [&str; 148] = [
     "status",
     "server.metrics",
     "server.net",
@@ -204,7 +201,6 @@ pub const METHODS: [&str; 149] = [
     "tower.run",
     "player.where",
     "cornerstone.import",
-    "cornerstone.pocket",
     "garden.list",
     "garden.age",
     "crafting.skill",
@@ -702,11 +698,6 @@ pub enum Request {
     /// built the next time the slot is claimed.
     #[serde(rename = "cornerstone.import")]
     CornerstoneImport(CornerstoneImportParams),
-    /// `cornerstone.pocket`: an account's other cornerstone slots stand in pockets of the world its
-    /// cornerstone stands in, or are taken up, and a player is taken into one or out again; returns
-    /// a [`crate::results::CornerstonePockets`].
-    #[serde(rename = "cornerstone.pocket")]
-    CornerstonePocket(CornerstonePocketParams),
     /// `garden.list`: count the plants of each kind and state in an account's garden, taken from
     /// the placed cornerstone or else from the selected slot; returns
     /// [`GardenReport`](crate::results::GardenReport).
@@ -1403,38 +1394,6 @@ pub struct CraftingSkillParams {
     pub skill: u32,
 }
 
-/// Parameters of `cornerstone.pocket`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CornerstonePocketParams {
-    /// The account whose builds these are, or, to go into one of another's, whose player goes.
-    pub account: AccountRef,
-    /// What to do.
-    pub action: PocketAction,
-    /// The slot, 0 to 4; without it every other slot for `stand` and `close`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub slot: Option<u8>,
-    /// Whose pocket `enter` goes into: the account's own without it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub of: Option<AccountRef>,
-}
-
-/// What `cornerstone.pocket` does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum PocketAction {
-    /// Nothing: what stands is told.
-    Show,
-    /// The slot stands in a pocket.
-    Stand,
-    /// Its pocket is taken up and saved; who is in it is put out.
-    Close,
-    /// The player is taken into the slot's pocket, which stands up first if it is its own.
-    Enter,
-    /// The player is taken out of the pocket it is in, to where it went in.
-    Leave,
-}
-
 /// Parameters of `cornerstone.import`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1445,7 +1404,7 @@ pub struct CornerstoneImportParams {
     pub name: String,
     /// The file's text: the caller reads the file, so trvd never opens a path it is sent.
     pub text: String,
-    /// The slot, 0 to 4; the account's selected slot without it.
+    /// The slot, 0 to 3; the account's selected slot without it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slot: Option<u8>,
 }
@@ -2949,7 +2908,6 @@ impl Request {
             Self::TowerRun(_) => "tower.run",
             Self::PlayerWhere(_) => "player.where",
             Self::CornerstoneImport(_) => "cornerstone.import",
-            Self::CornerstonePocket(_) => "cornerstone.pocket",
             Self::GardenList(_) => "garden.list",
             Self::GardenAge(_) => "garden.age",
             Self::CraftingSkill(_) => "crafting.skill",
@@ -3129,7 +3087,6 @@ impl Request {
             | Self::MobKill(_)
             | Self::TowerRun(_)
             | Self::CornerstoneImport(_)
-            | Self::CornerstonePocket(_)
             | Self::GardenAge(_)
             | Self::CraftingSkill(_)
             | Self::MarketCancel(_)
@@ -3224,22 +3181,10 @@ impl Request {
             Self::WorldPlaceObject(params) if params.rotation.is_some_and(|r| r > 3) => {
                 Err(InvalidValue::new("rotation must be 0 to 3 quarter turns"))
             }
-            Self::CornerstoneImport(params)
-                if params.slot.is_some_and(|slot| slot >= CORNERSTONE_SLOTS) =>
-            {
-                Err(InvalidValue::new("slot must be 0 to 4"))
+            Self::CornerstoneImport(params) if params.slot.is_some_and(|slot| slot > 3) => {
+                Err(InvalidValue::new("slot must be 0 to 3"))
             }
             Self::CornerstoneImport(params) => check_free_text("name", &params.name),
-            Self::CornerstonePocket(params)
-                if params.slot.is_some_and(|slot| slot >= CORNERSTONE_SLOTS) =>
-            {
-                Err(InvalidValue::new("slot must be 0 to 4"))
-            }
-            Self::CornerstonePocket(params)
-                if params.action == PocketAction::Enter && params.slot.is_none() =>
-            {
-                Err(InvalidValue::new("enter names a slot"))
-            }
             Self::TowerRun(params)
                 if params.kit.is_empty()
                     || params.kit.len() > KIT_NAME_MAX
@@ -4202,16 +4147,6 @@ mod tests {
                                   "slot": 2}}),
             ),
             (
-                Request::CornerstonePocket(CornerstonePocketParams {
-                    account: AccountRef::Id(AccountId(3)),
-                    action: PocketAction::Enter,
-                    slot: Some(4),
-                    of: Some(AccountRef::Id(AccountId(5))),
-                }),
-                json!({"method": "cornerstone.pocket",
-                       "params": {"account": 3, "action": "enter", "slot": 4, "of": 5}}),
-            ),
-            (
                 Request::GardenList(account(3)),
                 json!({"method": "garden.list", "params": {"account": 3}}),
             ),
@@ -4899,7 +4834,6 @@ mod tests {
             "mob.kill",
             "tower.run",
             "cornerstone.import",
-            "cornerstone.pocket",
             "garden.age",
             "crafting.skill",
             "market.cancel",
@@ -5086,7 +5020,7 @@ mod tests {
         assert!(place("faesanctuary").is_ok() && place("lair").is_ok());
         assert!(place("lair/candy/cookie").is_ok() && place("lair//cookie").is_err());
         assert!(place("").is_err() && place("../x").is_err() && place(&"k".repeat(65)).is_err());
-        // A cornerstone import names a slot of 0 to 4 and its file by printable text.
+        // A cornerstone import names a slot of 0 to 3 and its file by printable text.
         let import = |name: &str, slot| {
             Request::CornerstoneImport(CornerstoneImportParams {
                 account: AccountRef::Id(AccountId(1)),
@@ -5096,22 +5030,9 @@ mod tests {
             })
             .validate()
         };
-        assert!(import("hut.jsonl", Some(4)).is_ok() && import("hut.jsonl", None).is_ok());
-        assert!(import("hut.jsonl", Some(5)).is_err() && import("", None).is_err());
+        assert!(import("hut.jsonl", Some(3)).is_ok() && import("hut.jsonl", None).is_ok());
+        assert!(import("hut.jsonl", Some(4)).is_err() && import("", None).is_err());
         assert!(import("hut\n.jsonl", None).is_err());
-        let pocket = |action, slot| {
-            Request::CornerstonePocket(CornerstonePocketParams {
-                account: AccountRef::Id(AccountId(1)),
-                action,
-                slot,
-                of: None,
-            })
-            .validate()
-        };
-        assert!(pocket(PocketAction::Stand, None).is_ok());
-        assert!(pocket(PocketAction::Enter, Some(4)).is_ok());
-        assert!(pocket(PocketAction::Enter, None).is_err());
-        assert!(pocket(PocketAction::Close, Some(5)).is_err());
         assert!(xp(1).is_ok() && xp(XP_GRANT_MAX).is_ok());
         assert!(level(1).is_ok() && level(CLASS_LEVEL_MAX).is_ok());
         for refused in [

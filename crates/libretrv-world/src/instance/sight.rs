@@ -387,7 +387,7 @@ impl Sim {
         };
         let near: Vec<SessionId> = (self.players.iter())
             .filter(|(_, player)| {
-                everywhere || flat(self.feet_for(player, at), at) <= f64::from(enter)
+                everywhere || flat(player.position.to_array(), at) <= f64::from(enter)
             })
             .map(|(&session, _)| session)
             .collect();
@@ -420,13 +420,14 @@ impl Instance {
         let (Some((enter, _)), Some(player)) = (sim.sights.band, sim.players.get(&session)) else {
             return Vec::new();
         };
+        let feet = player.position.to_array();
         let near: Vec<EntityId> = (sim.ents.brain.iter())
             .filter(|&(&id, _)| !sim.ents.dead(id))
             .filter(|&(_, mind)| {
                 let at = self
                     .last_tick
                     .map_or(mind.view.position, |now| mind.ai.position(now));
-                mind.world_health || flat(sim.feet_for(player, at), at) <= f64::from(enter)
+                mind.world_health || flat(feet, at) <= f64::from(enter)
             })
             .map(|(&id, _)| id)
             .collect();
@@ -469,9 +470,10 @@ impl Instance {
             .collect();
         let mut changes = Vec::new();
         for (&session, player) in &sim.players {
+            let feet = player.position.to_array();
             let shown = sim.sights.shown.get(&session);
             for &(mob, at, everywhere, dead) in &mobs {
-                let distance = flat(sim.feet_for(player, at), at);
+                let distance = flat(feet, at);
                 if shown.is_some_and(|shown| shown.contains(&mob)) {
                     if !everywhere && distance > leave {
                         changes.push(Change::Drop(session, mob, at));

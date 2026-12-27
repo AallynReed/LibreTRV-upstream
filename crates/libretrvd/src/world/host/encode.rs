@@ -612,7 +612,6 @@ impl WorldHost {
             }
             // A plot as trvd spawns it, to the players who hold its column.
             WorldEvent::PlotShown(plot) => one(self.plot_spawn(plot, to), world),
-            WorldEvent::PlotGone { plot, at } => one(protocol::object_despawn(plot.0, *at), world),
             WorldEvent::CornerstonePlaced { .. }
             | WorldEvent::CornerstoneReady { .. }
             | WorldEvent::CornerstoneLit { .. }

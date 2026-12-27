@@ -144,7 +144,6 @@ pub mod npcs;
 mod objects;
 pub mod pads;
 pub mod placement_rules;
-pub mod pockets;
 pub mod progress;
 pub mod progression;
 pub mod provisional;
@@ -197,8 +196,8 @@ pub use combat::{EngineMelee, HitForm, HitKind, RespawnRefusal, Strike, StrikeOu
 pub use content::{CHALLENGE_REWARD, MOB_DROPS, Shown, WorldContent};
 pub use converters::{world_type, world_type_name};
 pub use cornerstone::{
-    BAND_ABOVE, BAND_BELOW, CLIENT_SLOTS, CornerstoneSettings, CornerstoneView, LOT_DIMS, LOT_EDGE,
-    PlotSpec, PlotState, PlotView, SETTINGS_KEY, SLOTS, slots_known,
+    BAND_ABOVE, BAND_BELOW, CornerstoneSettings, CornerstoneView, LOT_DIMS, LOT_EDGE, PlotSpec,
+    PlotState, PlotView, SETTINGS_KEY, SLOTS,
 };
 pub use crafting::{
     AllTime, CraftEnd, CraftProgress, CraftRefusal, CraftRequest, Crafted, Crafting, History,
