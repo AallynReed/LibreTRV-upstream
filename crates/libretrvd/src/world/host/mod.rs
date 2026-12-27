@@ -2989,6 +2989,10 @@ impl WorldHost {
         }
         let named = u64::try_from(subject).ok().map(EntityId);
         let now = Instant::now();
+        // A tombstone's begin stands: the reviver runs under its counter (`crate::world::actions`).
+        if named.is_some_and(|stone| self.registry.is_tombstone(session, stone)) {
+            return;
+        }
         // A Delve Gateway's group, or its owner's Ready and Rush (`delves::gateway`).
         if named.is_some_and(|gateway| self.gateway_interaction(store, session, gateway, now)) {
             return;

@@ -1209,15 +1209,18 @@ impl WorldHost {
                 entity,
                 health,
                 raised: true,
+                tombstone,
                 ..
-            } if own(*entity) => vec![(
-                vec![
+            } if own(*entity) => {
+                let gone = (tombstone.iter())
+                    .map(|stone| protocol::object_despawn(stone.entity.0, stone.position));
+                let back = [
                     protocol::on_player_resurrect(entity.0),
                     protocol::set_health_local(entity.0, health.round() as i64),
                     protocol::alive_update(entity.0),
-                ],
-                world,
-            )],
+                ];
+                vec![(gone.chain(back).collect(), world)]
+            }
             WorldEvent::PlayerTaken { entity, spawn } if own(*entity) => {
                 one(protocol::teleport_to(entity.0, spawn.to_array()), world)
             }
