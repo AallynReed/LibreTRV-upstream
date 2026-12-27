@@ -935,9 +935,40 @@ impl Instance {
         shown.iter().flat_map(|event| self.to_all(event)).collect()
     }
 
-    /// Handles completion of a five-star side-room Cursed Skull: removes the totem, drops a small
-    /// `Prop::FiveStarSubChest` (`chest_quest_gl_5star_sub`), updates the 0xC6 f5 castle HUD, and
-    /// enters the 30s intermission once every objective of the wave is cleared.
+    /// Credits a five-star objective clear (side-room Cursed Skull or prime-wave Boss Room boss)
+    /// to every player in the dungeon: emits `QuestCompleted` (Star Bar, Tome charge,
+    /// `$Quest_Complete`, and quest counters) followed immediately by `clear_experience`, before
+    /// the chest prop spawns so `libretrvd`'s `quest_grants_end` groups them in one frame.
+    fn credit_five_star_clear(
+        &mut self,
+        present: &[SessionId],
+        chest: ChestRole,
+        class: KitClass,
+    ) -> Vec<Outgoing> {
+        let zone = crate::worlds::ZoneLevel::clamped(i64::from(self.sim.level));
+        let per_kill = self.lair_per_kill();
+        let mut events = Vec::new();
+        for &session in present {
+            let Some(player) = self.sim.players.get(&session).map(|p| p.entity) else {
+                continue;
+            };
+            events.push(Outgoing::new(
+                session,
+                WorldEvent::QuestCompleted {
+                    player,
+                    name: None,
+                    chest: Some(chest),
+                },
+            ));
+            events.extend(self.sim.clear_experience(session, zone, class, per_kill));
+        }
+        events
+    }
+
+    /// Handles completion of a five-star side-room Cursed Skull: removes the totem, credits
+    /// `QuestCompleted` + lair clear XP, drops a small `Prop::FiveStarSubChest`
+    /// (`chest_quest_gl_5star_sub`), updates the 0xC6 f5 castle HUD, and enters the 30s
+    /// intermission once every objective of the wave is cleared.
     fn finish_five_star_totem(
         &mut self,
         origin: [i32; 3],
@@ -977,6 +1008,9 @@ impl Instance {
             };
             events.extend(self.to_all(&removed));
         }
+
+        // Credit QuestCompleted (Star Bar + Tome charge) and lair clear XP before the chest.
+        events.extend(self.credit_five_star_clear(present, ChestRole::QuestChest, KitClass::Lair));
 
         // Drop a small sub-room chest where this room's skull stood.
         let chest = self.sim.ids.next();
@@ -1641,6 +1675,13 @@ impl Instance {
                     mind.world_health = false;
                 }
                 prime_dead.push(mob.entity);
+                // Credit QuestCompleted (Star Bar + Tome charge) and boss clear XP before the
+                // keyed Sunder-Ark Cache spawns.
+                five_star_events.extend(self.credit_five_star_clear(
+                    &present,
+                    ChestRole::Large,
+                    KitClass::Large,
+                ));
                 let vault = self.sim.ids.next();
                 let entry = RunProp {
                     prop: Prop::FiveStarVault,
