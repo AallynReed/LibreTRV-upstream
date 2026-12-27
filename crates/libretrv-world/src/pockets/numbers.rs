@@ -170,7 +170,8 @@ fn saved(size: Size, blocks: &BlockCatalog) -> (Vec<u8>, serde_json::Value) {
     for n in 0..size.plants {
         let n = 11 * n + 3;
         if voxels.get(&index(n)).is_some_and(|block| !block.is_air()) {
-            fixtures.push(json!({"cell": at(n), "seed": "placeable/zq/seed", "planted": 1}));
+            let planted = json!({"cell": at(n), "seed": "placeable/zq/seed", "planted": 1});
+            fixtures.push(json!({ "garden": planted }));
         }
     }
     let words = (words.into_iter()).filter(|(index, _)| !voxels[index].is_air());
@@ -368,14 +369,16 @@ fn numbers_of_standing_builds() {
     }
 }
 
-/// The timer saves a few of the fullest lots a call, whoever waits longest first: one the store
-/// refuses holds nobody up, and all are saved soon.
+/// The timer saves a few of the fullest lots a call, whoever waits longest first: those the store
+/// refuses, as many as go in a call, hold nobody up.
 #[test]
 fn a_timer_saves_a_few_full_lots_a_call() {
     let mut b = Bench::new(SIZES[2], 1);
     b.stand(4);
     let owner = b.owners[0];
-    let refused = "CREATE TRIGGER refused BEFORE INSERT ON cornerstones WHEN NEW.slot = 0
+    let plants = b.registry.age_garden(owner, 0).unwrap();
+    assert!(plants > 4_000, "{plants} plants stand");
+    let refused = "CREATE TRIGGER refused BEFORE INSERT ON cornerstones WHEN NEW.slot < 3
                    BEGIN SELECT RAISE(ABORT, 'refused'); END";
     let path = b._dir.path().join("trvd.db");
     let sql = |text| {
@@ -402,10 +405,15 @@ fn a_timer_saves_a_few_full_lots_a_call() {
         unsaved.collect::<Vec<u8>>()
     };
     assert_eq!(call(&mut b).len(), 5, "the first sees them");
-    let after = call(&mut b);
-    assert!((2..5).contains(&after.len()), "{after:?}");
-    call(&mut b);
-    assert_eq!(call(&mut b), [0], "the refused one waits");
+    assert_eq!(call(&mut b), [0, 1, 2, 3, 4], "the refused go first");
+    assert_eq!(call(&mut b), [0, 1, 2], "and behind the others after");
     sql("DROP TRIGGER refused").unwrap();
+    assert!(call(&mut b).is_empty());
+    for slot in 0..SLOTS as u8 {
+        let instance = b.registry.instance_mut(b.hub).unwrap();
+        instance.plots.touch(owner, slot);
+    }
+    call(&mut b);
+    assert_eq!(call(&mut b).len(), 2, "three a call");
     assert!(call(&mut b).is_empty());
 }
