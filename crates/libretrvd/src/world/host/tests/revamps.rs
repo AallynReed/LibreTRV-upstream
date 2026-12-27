@@ -143,6 +143,31 @@ fn a_client_without_it_is_told_stand_ins() {
     assert_eq!(own[0].1, HAILED);
     assert_eq!(added(&mut to_carol), own);
     assert_eq!(added(&mut to_bob), [(own[0].0, CHILLED.to_owned())]);
+    // A bullet of the revamp's, and an entity with what it holds from its birth.
+    let fired = WorldEvent::BulletFired {
+        bullet: EntityId(7),
+        owner: EntityId(41),
+        team: 1,
+        draw: 0,
+        prefab: HAILED.to_owned(),
+        origin: [0.0; 3],
+        velocity: [0.0; 3],
+        gravity: None,
+        yaw: 0.0,
+        pitch: None,
+        life: Duration::ZERO,
+        mask: None,
+        start: Instant::now(),
+        aim: None,
+        returner: None,
+        flies: true,
+        unpredicted: false,
+    };
+    let told = |to| match &*f.host.told(&fired, SessionId(to)) {
+        WorldEvent::BulletFired { prefab, .. } => prefab.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!([told(1), told(2), told(3)], [HAILED, CHILLED, HAILED]);
 
     // Away and back: the new bar is shown each as its client knows it, in one update.
     for revamped in [false, true] {

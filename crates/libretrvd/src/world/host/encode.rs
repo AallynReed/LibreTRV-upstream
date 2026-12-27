@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
-use libretrv_codec::RawMessage;
+use libretrv_codec::{RawMessage, revamp};
 use libretrv_content::tables::{
     Category, EffectClock, EffectDetail, FamiliarForm, FuelDef, GRAPPLE_ATTACH_COMPONENT,
     INTERACTION_REQUIREMENT_COMPONENT, NO_RIDE_COMPONENT, POLYMORPH_COMPONENT, RESIZE_COMPONENT,
@@ -2595,6 +2595,20 @@ impl WorldHost {
                 .map_or_else(Vec::new, |frame| vec![(frame, world)]),
             WorldEvent::AbilityEntityGone { entity, position } => {
                 one(protocol::object_despawn(entity.0, *position))
+            }
+            WorldEvent::RampChanged {
+                ninja,
+                enemy,
+                stacks,
+                until,
+            } => {
+                let ramp = revamp::Ramp {
+                    ninja: ninja.0,
+                    enemy: enemy.0,
+                    stacks: *stacks,
+                    until: until.map(at),
+                };
+                one(ramp.to_raw())
             }
             WorldEvent::MinionSpawned(view) => one(self.minion_birth(view, to)),
             WorldEvent::MinionActivated { minion } => one(protocol::object_activation(

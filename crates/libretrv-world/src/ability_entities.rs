@@ -340,6 +340,8 @@ pub(crate) fn held_end(prefab: &Prefab, prefabs: &Prefabs, born: Instant) -> Opt
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Touched {
     pub(crate) bodies: BTreeSet<EntityId>,
+    /// Whether one of them was a creature hostile to its caster, or a player.
+    pub(crate) met: bool,
     pub(crate) blocks: BTreeSet<BlockPos>,
 }
 
@@ -1810,6 +1812,7 @@ impl Sim {
             form,
             tags: &[],
             spike: false,
+            ramps: true,
         };
         let targets: Vec<EntityId> = targets.iter().map(|target| target.entity).collect();
         let rolled = !(swing || cast || trap);

@@ -338,6 +338,9 @@ pub(crate) struct Hit<'a> {
     /// A spike's ([`Sim::spiked`]), which its target's triggers do not hear taken (the
     /// exe's record kind 2, which only the spike sets, `FUN_14056c2c0`).
     pub(crate) spike: bool,
+    /// Whether the stacks its player has on the target raise it
+    /// ([`crate::revamps::neonninja`]).
+    pub(crate) ramps: bool,
 }
 
 impl Hit<'_> {
@@ -748,6 +751,11 @@ impl Sim {
             }),
         };
         let amount = damage_taken(&dealt, attacker, Some(&stats));
+        let amount = if hit.ramps && moved.is_none() {
+            self.ramped(root, target, amount, now)
+        } else {
+            amount
+        };
         let sessions = self.players.keys().copied().collect();
         let struck = Struck {
             target,
@@ -902,6 +910,7 @@ impl Sim {
             },
             tags: &[],
             spike: true,
+            ramps: true,
         };
         let landing = self.land(target, &hit, now, Rolls::Never);
         landing.map(|landing| landing.events).unwrap_or_default()
@@ -946,6 +955,7 @@ impl Sim {
             form: HitForm::Direct,
             tags: &[],
             spike: false,
+            ramps: true,
         };
         let mut events = Vec::new();
         for share in shares {
@@ -1989,6 +1999,7 @@ impl Sim {
             form,
             tags,
             spike: false,
+            ramps: true,
         };
         let rolls = if dealer.kind == HitKind::Trap || own_cost {
             Rolls::Never

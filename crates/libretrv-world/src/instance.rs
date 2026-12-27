@@ -5594,6 +5594,7 @@ impl Instance {
             form: HitForm::Direct,
             tags: melee.map_or(&[], |melee| melee.tags),
             spike: false,
+            ramps: true,
         };
         // Today's dealer deals every hit, so each lands; an engine-run melee's then puts on its
         // hit's f16 and f20 as an engine's hit does (`Sim::land_all`); its kills wait for the
@@ -5695,6 +5696,7 @@ impl Instance {
         events.extend(crate::live_plants::tick(self, now));
         let (sim, blocks) = self.sim_and_blocks();
         sim.flights(&blocks, now, &mut events);
+        events.extend(sim.tick_ramps(now));
         // A dungeon's boss that fell is looked for there ([`Instance::clear_if_won`]).
         self.runs.fallen.extend(fallen);
         events.extend(self.tick_converters(now));
@@ -6444,6 +6446,7 @@ impl Sim {
             form: HitForm::Direct,
             tags: &[],
             spike: false,
+            ramps: true,
         };
         // The mob's swing through the client's formula with its stats and the player's: a mob rolls
         // no critical or double hit. Today's dealer deals every hit.

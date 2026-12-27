@@ -44,6 +44,65 @@ pub fn read_known(body: &EnvelopePayload, limits: ParseLimits) -> Result<Vec<Str
     Ok(names.take(MOST_NAMES).collect())
 }
 
+/// Reads what a message of ours holds, each by its field number; `None` when one is missing or of
+/// another form.
+struct Held<'a>(&'a RawMessage);
+
+impl Held<'_> {
+    fn value(&self, num: u32) -> Option<&RawValue> {
+        Some(&self.0.field(num)?.value)
+    }
+
+    fn uint<T: TryFrom<i128>>(&self, num: u32) -> Option<T> {
+        T::try_from(self.value(num)?.as_int()?).ok()
+    }
+
+    fn seconds(&self, num: u32) -> Option<f64> {
+        self.value(num)?.as_f64()
+    }
+}
+
+/// How many stacks of the ramp a ninja has on an enemy now, sent to its own player alone on the
+/// world connection: `{0: the ninja's entity, 1: the enemy's, 2: the stacks, 0 for none any more,
+/// 3: when they go unless another comes, on the world's clock in seconds, left out with none}`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ramp {
+    pub ninja: u64,
+    pub enemy: u64,
+    pub stacks: u32,
+    pub until: Option<f64>,
+}
+
+impl Ramp {
+    pub const TYPE_ID: u32 = 0x5256_0004;
+
+    #[must_use]
+    pub fn to_raw(&self) -> RawMessage {
+        let mut fields = vec![
+            RawField::uint(0, self.ninja),
+            RawField::uint(1, self.enemy),
+            RawField::uint(2, u64::from(self.stacks)),
+        ];
+        fields.extend(self.until.map(|until| RawField::f64(3, until)));
+        RawMessage {
+            type_id: Self::TYPE_ID,
+            fields,
+        }
+    }
+
+    /// Reads one; `None` for another message or one that lacks a field.
+    #[must_use]
+    pub fn from_raw(message: &RawMessage) -> Option<Self> {
+        let held = Held((message.type_id == Self::TYPE_ID).then_some(message)?);
+        Some(Self {
+            ninja: held.uint(0)?,
+            enemy: held.uint(1)?,
+            stacks: held.uint(2)?,
+            until: held.seconds(3),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -86,5 +145,19 @@ mod tests {
         assert_eq!(read(&[RawField::list(0, odd.to_vec())]), ["a"]);
         let many = vec![name("a"); MOST_NAMES + 9];
         assert_eq!(read(&[RawField::list(0, many)]).len(), MOST_NAMES);
+    }
+
+    #[test]
+    fn world_messages_read_as_written() {
+        let again = |message: RawMessage| RawMessage::parse(message.encode().unwrap()).unwrap();
+        for until in [Some(4.5), None] {
+            let ramp = Ramp {
+                ninja: 41,
+                enemy: 7,
+                stacks: until.map_or(0, |_| 5),
+                until,
+            };
+            assert_eq!(Ramp::from_raw(&again(ramp.to_raw())), Some(ramp));
+        }
     }
 }

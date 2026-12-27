@@ -1684,6 +1684,16 @@ pub enum WorldEvent {
         /// What its held head scales make.
         factor: f32,
     },
+    /// A revamped ninja's stacks on an enemy changed ([`crate::revamps`]): to that ninja's player
+    /// alone.
+    RampChanged {
+        ninja: EntityId,
+        enemy: EntityId,
+        /// How many there are now, 0 for none any more.
+        stacks: u32,
+        /// When they go unless another comes; `None` with none.
+        until: Option<Instant>,
+    },
     /// A bullet or an ability entity went, where it was:
     /// `WORLD_ENTITY_POSITION`.
     AbilityEntityGone {

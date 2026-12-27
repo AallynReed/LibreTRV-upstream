@@ -1800,6 +1800,7 @@ mod minion_follow;
 mod minion_readers;
 mod minion_stats;
 mod minions;
+mod ninja_revamp;
 mod pickups;
 mod pirate_lord;
 mod player_minions;
