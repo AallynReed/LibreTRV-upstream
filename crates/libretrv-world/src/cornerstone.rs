@@ -343,14 +343,15 @@ impl Plot {
 
 /// The plots of an instance, by their lot's column. An adventure world holds every lot of its
 /// zones, often a thousand or more, so what runs often looks a plot up by its id or walks the
-/// standing cornerstones alone.
+/// standing cornerstones alone. An owner may have several builds standing, so none is found by its
+/// owner alone: a cell names its lot, a slot its build, and [`Plots::owned`] gives them all.
 #[derive(Debug, Default)]
 pub(crate) struct Plots {
     by_origin: BTreeMap<[i32; 2], Plot>,
     /// Each plot's column by its id, fixed for the instance's life.
     by_id: HashMap<EntityId, [i32; 2]>,
-    /// The columns of the plots a cornerstone stands on.
-    standing: BTreeSet<[i32; 2]>,
+    /// The column each standing build is on, by its owner and slot: a slot stands once at most.
+    standing: BTreeMap<(AccountId, u8), [i32; 2]>,
 }
 
 impl Plots {
@@ -400,13 +401,24 @@ impl Plots {
         Self {
             by_origin: plots,
             by_id,
-            standing: BTreeSet::new(),
+            standing: BTreeMap::new(),
         }
     }
 
     /// The plot whose column holds `pos`.
     pub(crate) fn at(&self, pos: BlockPos) -> Option<&Plot> {
         self.by_origin.get(&column_origin(pos.x, pos.z))
+    }
+
+    /// The cornerstone standing in the column of `pos`, `owner`'s alone.
+    pub(crate) fn own_at_mut(
+        &mut self,
+        owner: AccountId,
+        pos: BlockPos,
+    ) -> Option<&mut PlacedCornerstone> {
+        let plot = self.by_origin.get_mut(&column_origin(pos.x, pos.z))?;
+        let standing = plot.cornerstone.as_deref_mut();
+        standing.filter(|cornerstone| cornerstone.owner == owner)
     }
 
     pub(crate) fn get(&self, id: EntityId) -> Option<&Plot> {
@@ -421,9 +433,9 @@ impl Plots {
         self.by_origin.values()
     }
 
-    /// The plots a cornerstone stands on, by their columns.
+    /// The plots a cornerstone stands on, by its owner and slot.
     pub(crate) fn standing(&self) -> impl Iterator<Item = &Plot> {
-        let plots = self.standing.iter();
+        let plots = self.standing.values();
         plots.filter_map(|origin| self.by_origin.get(origin))
     }
 
@@ -439,31 +451,61 @@ impl Plots {
             .filter_map(|plot| plot.cornerstone.as_deref_mut())
     }
 
-    /// The plot `owner`'s cornerstone stands on.
-    pub(crate) fn of_mut(&mut self, owner: AccountId) -> Option<&mut Plot> {
-        let owns = |plot: &&Plot| {
-            (plot.cornerstone.as_ref()).is_some_and(|cornerstone| cornerstone.owner == owner)
-        };
-        let origin = self.standing().find(owns)?.spec.origin;
-        self.by_origin.get_mut(&origin)
+    /// The plots every build of `owner` stands on, by slot.
+    pub(crate) fn owned(&self, owner: AccountId) -> impl Iterator<Item = &Plot> {
+        let slots = self.standing.range((owner, 0)..=(owner, u8::MAX));
+        slots.filter_map(|(_, origin)| self.by_origin.get(origin))
     }
 
-    /// `cornerstone` stands on the plot `id`; nothing for no such plot.
-    pub(crate) fn stand(&mut self, id: EntityId, cornerstone: PlacedCornerstone) {
-        if let Some(plot) = self.get_mut(id) {
-            plot.cornerstone = Some(Box::new(cornerstone));
-            let origin = plot.spec.origin;
-            self.standing.insert(origin);
+    /// Calls `each` with every build of `owner` that stands, by slot.
+    pub(crate) fn each_owned(
+        &mut self,
+        owner: AccountId,
+        mut each: impl FnMut(&mut PlacedCornerstone),
+    ) {
+        for (_, origin) in self.standing.range((owner, 0)..=(owner, u8::MAX)) {
+            let plot = self.by_origin.get_mut(origin);
+            if let Some(cornerstone) = plot.and_then(|plot| plot.cornerstone.as_deref_mut()) {
+                each(cornerstone);
+            }
         }
     }
 
-    /// The cornerstone of `owner` taken off its plot, with the plot's id.
-    pub(crate) fn take(&mut self, owner: AccountId) -> Option<(EntityId, PlacedCornerstone)> {
-        let plot = self.of_mut(owner)?;
-        let (id, origin) = (plot.id, plot.spec.origin);
-        let cornerstone = plot.cornerstone.take()?;
-        self.standing.remove(&origin);
-        Some((id, *cornerstone))
+    /// The plot `owner`'s build of `slot` stands on.
+    pub(crate) fn of(&self, owner: AccountId, slot: u8) -> Option<&Plot> {
+        self.by_origin.get(self.standing.get(&(owner, slot))?)
+    }
+
+    /// The plot `owner` claimed, on which its cornerstone stands.
+    pub(crate) fn home(&self, owner: AccountId) -> Option<&Plot> {
+        self.owned(owner).next()
+    }
+
+    /// `cornerstone` stands on the plot `id`. Whether it does: not where there is no such plot,
+    /// the plot is taken or the slot stands already, on whatever plot.
+    pub(crate) fn stand(&mut self, id: EntityId, cornerstone: PlacedCornerstone) -> bool {
+        let build = (cornerstone.owner, cornerstone.slot);
+        if self.standing.contains_key(&build) {
+            return false;
+        }
+        let Some(plot) = self.get_mut(id).filter(|plot| plot.cornerstone.is_none()) else {
+            return false;
+        };
+        plot.cornerstone = Some(Box::new(cornerstone));
+        let origin = plot.spec.origin;
+        self.standing.insert(build, origin);
+        true
+    }
+
+    /// `owner`'s build of `slot` taken off its plot, with the plot's id.
+    pub(crate) fn take(
+        &mut self,
+        owner: AccountId,
+        slot: u8,
+    ) -> Option<(EntityId, PlacedCornerstone)> {
+        let origin = self.standing.remove(&(owner, slot))?;
+        let plot = self.by_origin.get_mut(&origin)?;
+        Some((plot.id, *plot.cornerstone.take()?))
     }
 
     /// What the cornerstone standing in the column of `pos` shows there, if it shows it.
@@ -537,6 +579,8 @@ pub(crate) fn differs(world: Option<Cell>, shown: Option<Cell>) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CornerstoneView {
     pub owner: AccountId,
+    /// The slot it saves into.
+    pub slot: u8,
     /// Its band ([`PlotSpec::band`]).
     pub band: Aabb,
     /// Number of edited positions it holds.
@@ -1088,6 +1132,7 @@ impl PlacedCornerstone {
     pub(crate) fn view(&self) -> CornerstoneView {
         CornerstoneView {
             owner: self.owner,
+            slot: self.slot,
             band: self.volume(),
             blocks: self.voxels.len(),
             unsaved: self.unsaved,

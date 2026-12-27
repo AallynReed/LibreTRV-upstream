@@ -607,7 +607,8 @@ pub struct TransferDecision {
 /// What was written when a player left.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SaveSummary {
-    /// The cornerstone revision saved on leave, if the player's cornerstone had changed.
+    /// The revision of the player's cornerstone saved on leave, if it had changed; of several
+    /// builds that had, the first one's.
     pub cornerstone_revision: Option<u32>,
     /// Edit cells of the world written.
     pub chunks_written: usize,
@@ -852,6 +853,13 @@ pub struct UnsavedCornerstones(Vec<Saving>);
 /// The revision a pick-up's save wrote, if it had changed.
 type Saved = Result<Option<u32>, WorldError>;
 
+/// The builds of an owner taken up together ([`Registry::pick_up`]).
+struct PickedUp {
+    /// Each with the revision its save wrote, the one of the claimed plot first.
+    builds: Vec<(PlacedCornerstone, Saved)>,
+    events: Vec<Outgoing>,
+}
+
 /// What a delve and a cave make of the move of `session`'s player from `from`
 /// (`crate::delves::hooks::moved`, `crate::geode::hooks::moved`).
 fn after_move(
@@ -876,7 +884,7 @@ pub struct Registry {
     /// last read ([`Registry::take_bag_reports`]).
     bags_read: Option<(u64, usize)>,
     hub: Option<WorldId>,
-    /// Where each placed cornerstone is.
+    /// The world each owner's builds stand in, all of them in one.
     cornerstone_hosts: BTreeMap<AccountId, WorldId>,
     /// Cornerstone saves that failed when their owner left, by owner and slot; retried by every
     /// flush and used instead of the slot's latest revision if the owner places it first.
@@ -3316,16 +3324,16 @@ impl Registry {
         self.join(store, hub, session, seed)
     }
 
-    /// Picks up `account`'s cornerstone from `world` when it is placed there (`part_of_move` when a
-    /// claim moves it): removes it, then saves it if it changed. A failed save keeps the blob for
-    /// the next flush. Returns the cornerstone, the events and the revision saved.
+    /// Picks up every build of `account` that stands in `world` (`part_of_move` when a claim moves
+    /// its cornerstone): one left behind would go on being saved over what its owner builds
+    /// elsewhere. `None` where none stands.
     fn pick_up(
         &mut self,
         store: &mut Store,
         world: WorldId,
         account: AccountId,
         part_of_move: bool,
-    ) -> Option<(PlacedCornerstone, Vec<Outgoing>, Saved)> {
+    ) -> Option<PickedUp> {
         if self.cornerstone_hosts.get(&account) != Some(&world) {
             return None;
         }
@@ -3334,10 +3342,36 @@ impl Registry {
         let ends = self.end_posts_where(world, Instant::now(), fixture);
         self.trade_ends.extend(ends);
         self.cornerstone_hosts.remove(&account);
-        let (cornerstone, mut events) = self
-            .instances
-            .get_mut(&world)?
-            .take_cornerstone(account, part_of_move)?;
+        let instance = self.instances.get(&world)?;
+        let home = instance.home(account).map(|(_, slot)| slot);
+        let mut slots = instance.slots_standing(account);
+        slots.sort_by_key(|&slot| Some(slot) != home);
+        let (mut builds, mut events) = (Vec::new(), Vec::new());
+        for slot in slots {
+            if let Some((build, gone, saved)) =
+                self.take_up(store, world, (account, slot), part_of_move)
+            {
+                builds.push((build, saved));
+                events.extend(gone);
+            }
+        }
+        Some(PickedUp { builds, events })
+    }
+
+    /// Takes `account`'s build of `slot` off its plot in `world`, then saves it if it changed. A
+    /// failed save keeps the blob for the next flush. Returns the build, the events and the
+    /// revision saved.
+    fn take_up(
+        &mut self,
+        store: &mut Store,
+        world: WorldId,
+        (account, slot): (AccountId, u8),
+        part_of_move: bool,
+    ) -> Option<(PlacedCornerstone, Vec<Outgoing>, Saved)> {
+        let (cornerstone, mut events) =
+            self.instances
+                .get_mut(&world)?
+                .take_cornerstone(account, slot, part_of_move)?;
         events.extend(self.return_unspent(world, &cornerstone));
         if !cornerstone.is_unsaved() {
             return Some((cornerstone, events, Ok(None)));
@@ -3397,8 +3431,8 @@ impl Registry {
         }
     }
 
-    /// Takes a session's player out of its world: the others see it despawn, its cornerstone is
-    /// picked up (saved if it changed), and the world's unsaved edits are written. Fails only for
+    /// Takes a session's player out of its world: the others see it despawn, its builds are all
+    /// picked up (saved if they changed), and the world's unsaved edits are written. Fails only for
     /// an unknown session; write failures are reported in [`Departure::saved`].
     pub fn leave(
         &mut self,
@@ -3437,18 +3471,24 @@ impl Registry {
         self.vacant.remove(&world);
         let picked = self.pick_up(store, world, player.account, false);
         let mut unplaced = Vec::new();
-        let cornerstone = picked.map_or(Ok(None), |(lot, pickup, saved)| {
-            events.extend(pickup);
-            for (_, item) in lot.unspent() {
-                let stack = ItemStack::new(item, 1);
-                let bag = &mut player.inventory;
-                match bag.add(&stack, &self.content.items, &self.ids, now) {
-                    Ok(update) => self.note_inventory(player.account, &update, None),
-                    Err(_) => unplaced.push(stack),
+        let mut cornerstone: Saved = Ok(None);
+        if let Some(picked) = picked {
+            events.extend(picked.events);
+            for (lot, saved) in picked.builds {
+                for (_, item) in lot.unspent() {
+                    let stack = ItemStack::new(item, 1);
+                    let bag = &mut player.inventory;
+                    match bag.add(&stack, &self.content.items, &self.ids, now) {
+                        Ok(update) => self.note_inventory(player.account, &update, None),
+                        Err(_) => unplaced.push(stack),
+                    }
                 }
+                cornerstone = match (cornerstone, saved) {
+                    (Err(error), _) | (Ok(_), Err(error)) => Err(error),
+                    (Ok(first), Ok(next)) => Ok(first.or(next)),
+                };
             }
-            saved
-        });
+        }
         let flushed = match self.instances.get_mut(&world) {
             Some(instance) => instance.flush(store),
             None => Ok(0),
@@ -5802,9 +5842,13 @@ impl Registry {
             .map(|view| view.id);
         let settings = CornerstoneSettings::load(store, owner)?;
         let mut events = Vec::new();
-        let mut content = match self.pick_up(store, world, owner, true) {
-            Some((taken, removed, saved)) => {
-                events = removed;
+        let mut taken = None;
+        if let Some(picked) = self.pick_up(store, world, owner, true) {
+            events = picked.events;
+            taken = picked.builds.into_iter().next();
+        }
+        let mut content = match taken {
+            Some((taken, saved)) => {
                 // A failed save leaves it pending; the content goes along unsaved.
                 let (revision, unsaved) = match saved {
                     Ok(written) => (written.or(taken.revision()), false),
@@ -5912,16 +5956,19 @@ impl Registry {
         })
     }
 
-    /// Returns `owner`'s garden (crate::garden): that of its placed cornerstone (true), otherwise
-    /// that of its selected slot as [`Registry::claim_plot`] would place it now, caught up to the
-    /// wall clock, unsaved (false).
+    /// Returns the garden of `owner`'s cornerstone (crate::garden): of the build on the plot it
+    /// claimed (true), otherwise of its selected slot as [`Registry::claim_plot`] would place it
+    /// now, caught up to the wall clock, unsaved (false).
     pub fn garden_of(
         &self,
         store: &mut Store,
         owner: AccountId,
     ) -> Result<(Vec<GardenEntry>, bool), WorldError> {
         let world = self.cornerstone_hosts.get(&owner);
-        let standing = world.and_then(|world| self.instances.get(world)?.garden_of(owner));
+        let standing = world.and_then(|world| {
+            let instance = self.instances.get(world)?;
+            instance.garden_of(owner, instance.home(owner)?.1)
+        });
         if let Some(garden) = standing {
             return Ok((garden, true));
         }
@@ -6078,14 +6125,16 @@ impl Registry {
         instance.hasten(session, feet, def.insta_grower.as_ref()?, wall)
     }
 
-    /// Moves every time of `owner`'s placed garden back by `ms` (crate::garden; `garden.age`), so
-    /// that its next sweep grows what is due then. Returns how many plants it holds.
+    /// Moves every time of the gardens of `owner`'s standing builds back by `ms` (crate::garden;
+    /// `garden.age`), so that their next sweep grows what is due then. Returns how many plants they
+    /// hold.
     pub fn age_garden(&mut self, owner: AccountId, ms: i64) -> Result<usize, WorldError> {
         let world = self.cornerstone_hosts.get(&owner).copied();
         let instance = world.and_then(|world| self.instances.get_mut(&world));
-        let cornerstone = instance.and_then(|instance| instance.cornerstone_mut(owner));
-        let cornerstone = cornerstone.ok_or(CornerstoneRejection::NotPlaced)?;
-        Ok(cornerstone.age_garden(ms))
+        let instance = instance.ok_or(CornerstoneRejection::NotPlaced)?;
+        let mut plants = 0;
+        (instance.plots).each_owned(owner, |cornerstone| plants += cornerstone.age_garden(ms));
+        Ok(plants)
     }
 
     /// Saves `cornerstone` into its slot: over its claim's own revision once it has one, else as a
@@ -6101,8 +6150,8 @@ impl Registry {
         Ok(revision)
     }
 
-    /// Saves the player's placed cornerstone, as [`Registry::flush_due`] does once it changed,
-    /// and returns the revision number.
+    /// Saves every build of the player that stands, as [`Registry::flush_due`] does those that
+    /// changed, and returns the revision of the one on the plot it claimed.
     pub fn save_cornerstone(
         &mut self,
         store: &mut Store,
@@ -6110,18 +6159,24 @@ impl Registry {
     ) -> Result<u32, WorldError> {
         let (world, owner) = self.account_in(session)?;
         let blocks = &self.content.blocks;
-        let cornerstone = self
-            .instances
-            .get_mut(&world)
-            .and_then(|instance| instance.cornerstone_mut(owner))
-            .ok_or(CornerstoneRejection::NotPlaced)?;
-        let revision = Self::save_placed(store, blocks, cornerstone)?;
+        let instance = (self.instances.get_mut(&world)).ok_or(CornerstoneRejection::NotPlaced)?;
+        let (_, home) = (instance.home(owner)).ok_or(CornerstoneRejection::NotPlaced)?;
+        let mut saved = Ok(0);
+        instance.plots.each_owned(owner, |build| {
+            let slot = build.slot();
+            match (&saved, Self::save_placed(store, blocks, build)) {
+                (Ok(_), Err(error)) => saved = Err(error),
+                (Ok(_), Ok(revision)) if slot == home => saved = Ok(revision),
+                _ => {}
+            }
+        });
+        let revision = saved?;
         info!(account = %owner, revision, "cornerstone saved");
         Ok(revision)
     }
 
-    /// Picks up the player's cornerstone: saves it if it changed (a failed save leaves it
-    /// placed), then removes it from the world.
+    /// Picks up the player's builds: saves each that changed (a failed save leaves them all
+    /// placed), then removes them from the world.
     pub fn remove_cornerstone(
         &mut self,
         store: &mut Store,
@@ -6133,31 +6188,26 @@ impl Registry {
             .instances
             .get_mut(&world)
             .ok_or(WorldError::UnknownSession(session))?;
-        let cornerstone = instance
-            .cornerstone_mut(owner)
-            .ok_or(CornerstoneRejection::NotPlaced)?;
-        let revision = if cornerstone.is_unsaved() {
-            Some(Self::save_placed(store, blocks, cornerstone)?)
-        } else {
-            None
-        };
-        // Its posts' trades end before its fixtures go (crate::trade).
-        let fixture = |object: &ObjectView| object.is_fixture() && object.owner == Some(owner);
-        let ends = self.end_posts_where(world, Instant::now(), fixture);
-        self.trade_ends.extend(ends);
-        let instance = self
-            .instances
-            .get_mut(&world)
-            .ok_or(WorldError::UnknownSession(session))?;
-        let (taken, mut events) = instance
-            .take_cornerstone(owner, false)
-            .ok_or(CornerstoneRejection::NotPlaced)?;
-        self.cornerstone_hosts.remove(&owner);
-        events.extend(self.return_unspent(world, &taken));
+        let (_, home) = (instance.home(owner)).ok_or(CornerstoneRejection::NotPlaced)?;
+        let mut saved = Ok(None);
+        instance.plots.each_owned(owner, |build| {
+            if saved.is_err() || !build.is_unsaved() {
+                return;
+            }
+            match Self::save_placed(store, blocks, build) {
+                Ok(revision) if build.slot() == home => saved = Ok(Some(revision)),
+                Ok(_) => {}
+                Err(error) => saved = Err(error),
+            }
+        });
+        let revision = saved?;
+        let picked = self.pick_up(store, world, owner, false);
+        let picked = picked.ok_or(CornerstoneRejection::NotPlaced)?;
+        let (taken, _) = (picked.builds.first()).ok_or(CornerstoneRejection::NotPlaced)?;
         Ok(CornerstoneRemoval {
             volume: taken.volume(),
             revision,
-            events,
+            events: picked.events,
         })
     }
 
@@ -6178,10 +6228,10 @@ impl Registry {
         (store.profile()).set_extras(owner, &[(cornerstone::SETTINGS_KEY, &stored)])?;
         let instance = self.located_mut(session)?;
         let mut events = instance.set_cornerstone_damage(owner, settings.damageable);
-        let standing = instance.cornerstone_plot(owner);
+        let standing = instance.home(owner);
         if let Some((plot, _)) = standing.filter(|&(_, slot)| slot != settings.slot) {
-            if let Some((_, removed, _)) = self.pick_up(store, world, owner, false) {
-                events.extend(removed);
+            if let Some(picked) = self.pick_up(store, world, owner, false) {
+                events.extend(picked.events);
             }
             events = self.claim_again(store, session, plot, events, now);
         }
@@ -6203,14 +6253,12 @@ impl Registry {
             return Err(CornerstoneRejection::NoSlot(slot).into());
         }
         let (_, instance) = self.located(session)?;
-        let standing = instance
-            .cornerstone_plot(owner)
-            .filter(|&(_, of)| of == slot);
+        let standing = instance.home(owner).filter(|&(_, of)| of == slot);
         let mut events = Vec::new();
         if standing.is_some()
-            && let Some((_, removed, _)) = self.pick_up(store, world, owner, false)
+            && let Some(picked) = self.pick_up(store, world, owner, false)
         {
-            events = removed;
+            events = picked.events;
         }
         self.pending_saves.remove(&(owner, slot));
         let empty = voxels::encode(LOT_DIMS, &BTreeMap::new(), &self.content.blocks)
@@ -6241,13 +6289,12 @@ impl Registry {
             Some(slot) => slot,
             None => CornerstoneSettings::load(store, account)?.slot,
         };
-        let standing = self
-            .cornerstone_hosts
-            .get(&account)
-            .and_then(|world| self.instances.get(world)?.cornerstone_plot(account));
+        let world = self.cornerstone_hosts.get(&account);
+        let instance = world.and_then(|world| self.instances.get(world));
+        let standing = instance.map_or_else(Vec::new, |i| i.slots_standing(account));
         let refusal = if usize::from(slot) >= cornerstone::SLOTS {
             Some(CornerstoneRejection::NoSlot(slot))
-        } else if standing.is_some_and(|(_, of)| of == slot) {
+        } else if standing.contains(&slot) {
             Some(CornerstoneRejection::Standing(slot))
         } else if self.pending_saves.contains_key(&(account, slot)) {
             Some(CornerstoneRejection::SavePending(slot))

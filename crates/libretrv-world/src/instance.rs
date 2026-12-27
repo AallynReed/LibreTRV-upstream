@@ -39,7 +39,7 @@ use crate::crafting::Crafting;
 use crate::edits::{EditLayer, FlushPolicy};
 use crate::effects::{NO_CASTER, Via, has_tag};
 use crate::energy::{Energy, EnergyStats};
-use crate::error::{EditRejection, RejectReason, WorldError};
+use crate::error::{CornerstoneRejection, EditRejection, RejectReason, WorldError};
 use crate::events::{
     BlockChange, EntityId, EntityIds, Outgoing, PlayerView, SessionId, WorldEvent,
 };
@@ -1246,14 +1246,21 @@ impl Instance {
             .any(|player| player.account == account)
     }
 
-    /// The placed cornerstones, by their plots' columns.
+    /// The placed cornerstones, by owner and slot.
     pub fn cornerstones(&self) -> impl Iterator<Item = CornerstoneView> + '_ {
         self.plots.placed().map(PlacedCornerstone::view)
     }
 
-    /// The cornerstone of `owner`, if placed here.
+    /// The cornerstone of `owner` on the plot it claimed, if placed here.
     pub fn cornerstone(&self, owner: AccountId) -> Option<CornerstoneView> {
-        self.cornerstones().find(|view| view.owner == owner)
+        let home = self.plots.home(owner)?;
+        home.cornerstone.as_deref().map(PlacedCornerstone::view)
+    }
+
+    /// The cornerstone standing in the column of `pos`.
+    pub fn cornerstone_at(&self, pos: BlockPos) -> Option<CornerstoneView> {
+        let standing = self.plots.at(pos)?.cornerstone.as_deref();
+        standing.map(PlacedCornerstone::view)
     }
 
     /// The plots, by their lots' columns.
@@ -2273,8 +2280,7 @@ impl Instance {
     pub(crate) fn write_block(&mut self, permit: &BlockPermit, block: Block) -> bool {
         match permit.target() {
             EditTarget::World => self.edits.apply(permit, block),
-            EditTarget::Cornerstone(owner) => (self.plots.of_mut(owner))
-                .and_then(|plot| plot.cornerstone.as_mut())
+            EditTarget::Cornerstone(owner) => (self.plots.own_at_mut(owner, permit.pos()))
                 .is_some_and(|cornerstone| cornerstone.set(permit, block, &self.content.blocks)),
         }
     }
@@ -2286,8 +2292,7 @@ impl Instance {
         let pos = permit.pos();
         match permit.target() {
             EditTarget::World => self.edits.set_word(pos, word),
-            EditTarget::Cornerstone(owner) => (self.plots.of_mut(owner))
-                .and_then(|plot| plot.cornerstone.as_mut())
+            EditTarget::Cornerstone(owner) => (self.plots.own_at_mut(owner, pos))
                 .is_some_and(|lot| lot.set_word(pos, word, &self.content.blocks)),
         }
     }
@@ -2318,7 +2323,8 @@ impl Instance {
             return Err(self.object_rejection(pos, RejectReason::NotPlantable));
         }
         let applied = self.edit(session, pos, block, EditCause::Place)?;
-        if let (Some(_), Some(cornerstone)) = (applied.change, self.cornerstone_mut(owner)) {
+        let lot = self.plots.own_at_mut(owner, pos);
+        if let (Some(_), Some(cornerstone)) = (applied.change, lot) {
             cornerstone.plant(pos, seed, planted);
         }
         Ok(applied)
@@ -2392,7 +2398,7 @@ impl Instance {
     }
 
     /// Waters, for `session`'s player at `now` (Unix ms) with `source` (a can's item or a riding
-    /// ability), the garden plants of its own lot that `reach` meets, by an amount for those whose
+    /// ability), the garden plants of its own lots that `reach` meets, by an amount for those whose
     /// upkeep interactive `allowed` names ([`PlacedCornerstone::water`]).
     pub(crate) fn water(
         &mut self,
@@ -2409,13 +2415,18 @@ impl Instance {
             return Vec::new();
         };
         let content = &self.content;
-        let lot = (self.plots.of_mut(owner)).and_then(|plot| plot.cornerstone.as_mut());
-        let meets = |pos| reach.meets(pos);
-        let watered = lot.map(|lot| lot.water(meets, source, allowed, now, content));
-        self.plants_shown(watered.unwrap_or_default(), WorldEvent::PlantsWatered)
+        let mut watered = Vec::new();
+        self.plots.each_owned(owner, |lot| {
+            let meets = |pos| reach.meets(pos);
+            watered.push(lot.water(meets, source, allowed, now, content));
+        });
+        let shown = watered.into_iter();
+        shown
+            .flat_map(|lot| self.plants_shown(lot, WorldEvent::PlantsWatered))
+            .collect()
     }
 
-    /// The upkeep interactives of the garden plants of `session`'s player's own lot whose cell and
+    /// The upkeep interactives of the garden plants of `session`'s player's own lots whose cell and
     /// upkeep entity `meets` takes, each once ([`PlacedCornerstone::upkeeps`]).
     pub(crate) fn own_upkeeps(
         &self,
@@ -2425,13 +2436,15 @@ impl Instance {
         if self.keeps_club_garden() {
             return self.club_upkeeps(meets);
         }
-        let owner = self.account_of(session).ok();
-        let lot = (self.plots.placed()).find(|lot| Some(lot.owner()) == owner);
+        let Ok(owner) = self.account_of(session) else {
+            return BTreeSet::new();
+        };
         let blocks = &self.content.blocks;
-        lot.map_or_else(BTreeSet::new, |lot| lot.upkeeps(meets, blocks))
+        let lots = (self.plots.owned(owner)).filter_map(|plot| plot.cornerstone.as_deref());
+        lots.flat_map(|lot| lot.upkeeps(&meets, blocks)).collect()
     }
 
-    /// Harvests, for `session`'s player at `now` (Unix ms), the ready garden plants of its own lot
+    /// Harvests, for `session`'s player at `now` (Unix ms), the ready garden plants of its own lots
     /// that `meets` takes, by cell and upkeep entity, for those whose upkeep interactive `allowed`
     /// names ([`PlacedCornerstone::harvest`]).
     pub(crate) fn harvest(
@@ -2448,9 +2461,10 @@ impl Instance {
             return (Vec::new(), Vec::new());
         };
         let content = &self.content;
-        let lot = (self.plots.of_mut(owner)).and_then(|plot| plot.cornerstone.as_deref_mut());
-        let harvest = |lot: &mut PlacedCornerstone| lot.harvest(meets, allowed, now, content);
-        let harvested = lot.map_or_else(Vec::new, harvest);
+        let mut harvested = Vec::new();
+        self.plots.each_owned(owner, |lot| {
+            harvested.extend(lot.harvest(&meets, allowed, now, content));
+        });
         let plants = harvested.iter().map(|plant| (plant.pos, Some(plant.state)));
         let shown = (!harvested.is_empty()).then(|| WorldEvent::PlantsHarvested(plants.collect()));
         let events = shown.map_or_else(Vec::new, |shown| self.to_all(&shown));
@@ -2458,7 +2472,7 @@ impl Instance {
     }
 
     /// Uses `session`'s player's Insta-Grower `grower` at `now` (Unix ms) with its feet at `feet`
-    /// (crate::garden). Each sprout of the kind it names in the player's own lot whose cell centre
+    /// (crate::garden). Each sprout of the kind it names in the player's own lots whose cell centre
     /// lies within its radius grows at once. It grows as a sweep would grow it. `None` when none
     /// grew.
     pub(crate) fn hasten(
@@ -2479,8 +2493,10 @@ impl Instance {
             gap.iter().map(|v| v * v).sum::<f32>().sqrt() <= grower.radius
         };
         let content = &self.content;
-        let lot = self.plots.of_mut(owner)?.cornerstone.as_mut()?;
-        let hastened = lot.hasten(near, grower.kind, now, content);
+        let mut hastened = 0;
+        self.plots.each_owned(owner, |lot| {
+            hastened += lot.hasten(near, grower.kind, now, content);
+        });
         (hastened > 0).then(|| self.tend_gardens(now))
     }
 
@@ -2511,9 +2527,9 @@ impl Instance {
         Some(cornerstone.plant_at(pos)?.0.tending.as_ref()?.state)
     }
 
-    /// Returns the planted cells of `owner`'s cornerstone, if it is placed here (crate::garden).
-    pub fn garden_of(&self, owner: AccountId) -> Option<Vec<GardenEntry>> {
-        let cornerstone = self.plots.placed().find(|placed| placed.owner() == owner)?;
+    /// Returns the planted cells of `owner`'s build of `slot`, if it stands here (crate::garden).
+    pub fn garden_of(&self, owner: AccountId, slot: u8) -> Option<Vec<GardenEntry>> {
+        let cornerstone = self.plots.of(owner, slot)?.cornerstone.as_deref()?;
         Some(cornerstone.garden().cloned().collect())
     }
 
@@ -2895,7 +2911,7 @@ impl Instance {
             .collect()
     }
 
-    /// Places `spec`, checked, from `item` as a fixture of `owner`'s cornerstone
+    /// Places `spec`, checked, from `item` as a fixture of `owner`'s cornerstone on its cell's lot
     /// ([`crate::cornerstone`]), shown as [`Instance::add_object`] shows an object. `None` when no
     /// cornerstone of `owner` holds its cell.
     pub(crate) fn add_fixture(
@@ -2905,16 +2921,15 @@ impl Instance {
         item: Option<String>,
     ) -> Option<(ObjectView, Vec<Outgoing>)> {
         let entity = self.sim.ids.next();
-        let cornerstone = self.plots.of_mut(owner)?.cornerstone.as_mut()?;
+        let cornerstone = self.plots.own_at_mut(owner, spec.cell)?;
         let object = cornerstone.add_fixture(spec, item, entity)?;
         Some(self.add_object(object))
     }
 
     /// The item the fixture `id` was placed from, `Some` for a fixture here.
     pub(crate) fn fixture_item(&self, id: ObjectId) -> Option<Option<String>> {
-        let owner = self.objects.get(&id).filter(|o| o.is_fixture())?.owner?;
-        let mut placed = self.plots.placed();
-        let cornerstone = placed.find(|cornerstone| cornerstone.owner() == owner)?;
+        let object = self.objects.get(&id).filter(|object| object.is_fixture())?;
+        let cornerstone = self.plots.at(object.cell)?.cornerstone.as_deref()?;
         Some(cornerstone.fixture(id)?.item.clone())
     }
 
@@ -2923,7 +2938,7 @@ impl Instance {
     pub(crate) fn take_object(&mut self, id: ObjectId) -> Option<(ObjectView, Vec<Outgoing>)> {
         let object = self.objects.remove(&id)?;
         if let Some(owner) = object.owner.filter(|_| object.is_fixture())
-            && let Some(cornerstone) = self.cornerstone_mut(owner)
+            && let Some(cornerstone) = self.plots.own_at_mut(owner, object.cell)
         {
             cornerstone.take_fixture(id);
         }
@@ -6802,7 +6817,10 @@ impl Instance {
             .filter(|object| shows(object.cell) && !self.object_cells.contains_key(&object.cell))
             .collect();
         let upkeep: Vec<ObjectView> = cornerstone.upkeep_views(blocks).collect();
-        self.plots.stand(plot, cornerstone);
+        let slot = cornerstone.slot();
+        if !self.plots.stand(plot, cornerstone) {
+            return Err(CornerstoneRejection::Standing(slot).into());
+        }
         let mut events = self.to_all(&WorldEvent::CornerstonePlaced {
             plot,
             owner,
@@ -6874,18 +6892,19 @@ impl Instance {
         Outgoing::each(holders, event).collect()
     }
 
-    /// Removes `owner`'s cornerstone, freeing its plot, takes its fixtures and its lot's flowed
+    /// Removes `owner`'s build of `slot`, freeing its plot, takes its fixtures and its lot's flowed
     /// cells away, and shows the world beneath to everyone present. `part_of_move` is set when a
     /// claim moves it.
     pub(crate) fn take_cornerstone(
         &mut self,
         owner: AccountId,
+        slot: u8,
         part_of_move: bool,
     ) -> Option<(PlacedCornerstone, Vec<Outgoing>)> {
-        let origin = self.plots.of_mut(owner)?.spec.origin;
+        let origin = self.plots.of(owner, slot)?.spec.origin;
         // Its lot's flowed cells go with it, shown or not (crate::flow).
         let (_, flowed) = self.unlay_column(origin);
-        let (plot, cornerstone) = self.plots.take(owner)?;
+        let (plot, cornerstone) = self.plots.take(owner, slot)?;
         let world = self.world_cells(origin);
         let blocks = &self.content.blocks;
         let mut changes: Vec<(BlockChange, Block)> = cornerstone
@@ -6927,42 +6946,42 @@ impl Instance {
         Some((cornerstone, events))
     }
 
-    pub(crate) fn cornerstone_mut(&mut self, owner: AccountId) -> Option<&mut PlacedCornerstone> {
-        self.plots.of_mut(owner)?.cornerstone.as_deref_mut()
+    /// The plot `owner` claimed and the slot of the build on it.
+    pub(crate) fn home(&self, owner: AccountId) -> Option<(EntityId, u8)> {
+        let plot = self.plots.home(owner)?;
+        Some((plot.id, plot.cornerstone.as_deref()?.slot()))
     }
 
-    /// Returns the plot `owner`'s cornerstone is placed on, and the slot it saves into.
-    pub(crate) fn cornerstone_plot(&self, owner: AccountId) -> Option<(EntityId, u8)> {
-        let mut plots = self.plots.standing();
-        plots.find_map(|plot| {
-            let cornerstone = plot.cornerstone.as_ref()?;
-            (cornerstone.owner() == owner).then(|| (plot.id, cornerstone.slot()))
-        })
+    /// The slots of `owner`'s builds that stand here.
+    pub(crate) fn slots_standing(&self, owner: AccountId) -> Vec<u8> {
+        let standing = (self.plots.owned(owner)).filter_map(|plot| plot.cornerstone.as_deref());
+        standing.map(PlacedCornerstone::slot).collect()
     }
 
-    /// Makes `owner`'s cornerstone here damageable or not and tells every player present. Does
-    /// nothing when no cornerstone is placed here or it already is in that state.
+    /// Makes every build of `owner` here damageable or not and tells every player present of each
+    /// that changed.
     pub(crate) fn set_cornerstone_damage(
         &mut self,
         owner: AccountId,
         damageable: bool,
     ) -> Vec<Outgoing> {
-        let Some(plot) = self.plots.of_mut(owner) else {
-            return Vec::new();
-        };
-        let changed = plot
-            .cornerstone
-            .as_mut()
-            .is_some_and(|cornerstone| cornerstone.set_damageable(damageable));
-        if !changed {
-            return Vec::new();
-        }
-        let event = WorldEvent::CornerstoneDamage {
-            plot: plot.id,
-            owner,
-            damageable,
-        };
-        self.to_all(&event)
+        let mut changed = Vec::new();
+        self.plots.each_owned(owner, |cornerstone| {
+            if cornerstone.set_damageable(damageable) {
+                changed.push(cornerstone.slot());
+            }
+        });
+        let changed = changed.into_iter();
+        let plots = changed.filter_map(|slot| self.plots.of(owner, slot));
+        plots
+            .flat_map(|plot| {
+                self.to_all(&WorldEvent::CornerstoneDamage {
+                    plot: plot.id,
+                    owner,
+                    damageable,
+                })
+            })
+            .collect()
     }
 
     pub(crate) fn cornerstones_mut(&mut self) -> impl Iterator<Item = &mut PlacedCornerstone> {
