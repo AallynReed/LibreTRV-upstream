@@ -640,7 +640,11 @@ fn leap_slams_where_it_lands() {
         item: DASH_ITEM,
         velocity: [1.0, 15.0, 0.0],
     };
-    assert!(to(&ended, 2).contains(&&jumped));
+    // The velocity before the end, at which the others' copies set off with it.
+    let left = WorldEvent::InteractionEnded { player: alice };
+    let told = to(&ended, 2);
+    let at = |event: &WorldEvent| told.iter().position(|told| *told == event).unwrap();
+    assert!(at(&jumped) < at(&left), "{told:?}");
     let paid = WorldEvent::EnergySet {
         player: alice,
         energy: 40,

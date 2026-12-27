@@ -2175,9 +2175,6 @@ impl Player {
             | RunningKind::Swings => (None, None),
         };
         trace!(session = %scene.owner, "an ability ended");
-        scene.tell_others(&WorldEvent::InteractionEnded {
-            player: self.entity,
-        });
         self.heard_end(scene, heard);
         // A summon the engine runs releases at its end (RELEASE_AT_END).
         if leaps {
@@ -2191,6 +2188,11 @@ impl Player {
             self.dash(scene, &path, target);
             self.jump(scene, &path, target);
         }
+        // Told once the end has run (`FUN_1408cda80`): the others' copies of a leap set off at it,
+        // with the velocity they hold by then (`FUN_14075a930`).
+        scene.tell_others(&WorldEvent::InteractionEnded {
+            player: self.entity,
+        });
         // Its cast modifiers go, and a throw's slow its throw left (the exe's end throws,
         // `FUN_1407a9b20`), but a melee's swing-out's.
         if swing_out.is_some() {

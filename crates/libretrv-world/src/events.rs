@@ -1272,7 +1272,7 @@ pub enum WorldEvent {
         position: [f32; 3],
     },
     /// A player's leap 0x78 jumped at `velocity`: the others' copies of its item are sent it
-    /// (`SetLeapVelocity`; `FUN_14075c980`, mode 2).
+    /// (`SetLeapVelocity`; `FUN_14075c980`, mode 2), before the ability's end.
     DashLeapt {
         /// The player entity.
         player: EntityId,
