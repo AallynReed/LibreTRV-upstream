@@ -158,8 +158,7 @@ fn device_about(event: &WorldEvent) -> Option<EntityId> {
 }
 
 /// The entity an event is about when it may be a mob or what a mob's chain cast: the mob of a
-/// mob's event, the holder of an effect's, the enemy of a slash's, the entity of a scale's, a
-/// bullet's or a minion's.
+/// mob's event, the holder of an effect's, the entity of a scale's, a bullet's or a minion's.
 pub(crate) fn about(event: &WorldEvent) -> Option<EntityId> {
     use WorldEvent as E;
     Some(match event {
@@ -192,7 +191,6 @@ pub(crate) fn about(event: &WorldEvent) -> Option<EntityId> {
         | E::EffectRemoved { holder, .. }
         | E::EffectMarked { holder, .. }
         | E::DamageModified { holder, .. } => *holder,
-        E::Slashed { enemy, .. } => *enemy,
         E::Scaled { entity, .. }
         | E::Reshaped { entity, .. }
         | E::AbilityEntityGone { entity, .. } => *entity,

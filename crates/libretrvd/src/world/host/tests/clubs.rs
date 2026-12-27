@@ -144,7 +144,6 @@ fn join_told(
         shown_name: None,
         clock: None,
         started: None,
-        revamps: Vec::new(),
     };
     let told = f.host.join(&mut f.store, join).unwrap();
     f.host.client_loaded(&mut f.store, SessionId(session));

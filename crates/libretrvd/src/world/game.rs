@@ -816,7 +816,6 @@ async fn enter(
         shown_name: None,
         clock: Some(Arc::clone(&player.instance.clock)),
         started: Some(player.login.started),
-        revamps: player.login.revamps(),
     };
     let (session, account) = (player.session, player.account);
     let Some(seat) = player

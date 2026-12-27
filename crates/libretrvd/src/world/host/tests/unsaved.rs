@@ -72,7 +72,6 @@ pub(super) fn join(
         shown_name: None,
         clock: None,
         started: None,
-        revamps: Vec::new(),
     };
     host.join(store, join).unwrap();
 }

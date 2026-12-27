@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
-use libretrv_codec::{RawMessage, revamp};
+use libretrv_codec::RawMessage;
 use libretrv_content::tables::{
     Category, EffectClock, EffectDetail, FamiliarForm, FuelDef, GRAPPLE_ATTACH_COMPONENT,
     INTERACTION_REQUIREMENT_COMPONENT, NO_RIDE_COMPONENT, POLYMORPH_COMPONENT, RESIZE_COMPONENT,
@@ -65,8 +65,8 @@ pub(super) enum Via {
 /// An event encoded for a player, for the next of its world ([`WorldHost::encode_shared`]).
 pub(super) struct Encoded {
     event: WorldEvent,
-    /// The player's world, the size its client was told, and the revamps it lacks.
-    of: (Option<libretrv_store::WorldId>, Option<u64>, u64),
+    /// The player's world, and the size its client was told.
+    of: (Option<libretrv_store::WorldId>, Option<u64>),
     frames: Vec<(Arc<SharedFrame>, Via)>,
 }
 
@@ -451,7 +451,7 @@ impl WorldHost {
             return None;
         }
         // Its times are in the world's clock, its size of what `to` was told.
-        let of = (self.registry.world_of(to), told_size, self.lacks(to));
+        let of = (self.registry.world_of(to), told_size);
         let same = |last: &Encoded| last.of == of && last.event == *event;
         if !last.as_ref().is_some_and(same) {
             let frames = self.encode(event, to, looks, told_size).into_iter();
@@ -473,7 +473,6 @@ impl WorldHost {
         looks: &Looks,
         told_size: Option<u64>,
     ) -> Vec<(Vec<RawMessage>, Via)> {
-        let event = &*self.told(event, to);
         if let Some(frames) = self.encode_engine(event, to, looks, told_size) {
             return frames;
         }
@@ -503,7 +502,7 @@ impl WorldHost {
         };
         match event {
             WorldEvent::PlayerSpawned(view) => self
-                .arrival(view, to)
+                .arrival(view)
                 .map_or_else(Vec::new, |arrival| one(arrival, world)),
             WorldEvent::PlayerDespawned { entity } => {
                 one(protocol::player_removed(entity.0), world)
@@ -1195,7 +1194,7 @@ impl WorldHost {
             } if *levels > 0 && !own(*player) => {
                 let mut frame = vec![protocol::apply_level_up_effects(player.0, progress.level)];
                 if let Some(wire) = self.classes.wire(*class)
-                    && let Some(update) = self.level_up_seen(to, *player, wire, *progress, *levels)
+                    && let Some(update) = self.level_up_seen(*player, wire, *progress, *levels)
                 {
                     frame.push(update);
                 }
@@ -1975,11 +1974,11 @@ impl WorldHost {
     }
 
     /// `WORLD_PLAYER_FULL_DATA` of the player `view`: the entity the hub entry builds for the
-    /// others ([`HubEntry::others_entity`]) of the player as `to` sees it
-    /// ([`WorldHost::shown_profile`], [`WorldHost::seen_by`]); `None` for a class without a wire number and when the
+    /// others ([`HubEntry::others_entity`]) of the player as they see it
+    /// ([`WorldHost::shown_profile`]); `None` for a class without a wire number and when the
     /// builder fails (logged).
-    fn arrival(&self, view: &PlayerView, to: SessionId) -> Option<RawMessage> {
-        let built = self.arrival_of(view, to)?.build();
+    fn arrival(&self, view: &PlayerView) -> Option<RawMessage> {
+        let built = self.arrival_of(view)?.build();
         if built.is_none() {
             debug!("the player's entity for the others was not built; the others are not shown it");
         }
@@ -1988,7 +1987,7 @@ impl WorldHost {
 
     /// [`WorldHost::arrival`] before it is built, which may happen on another thread
     /// ([`super::Arrival::build`]).
-    pub(super) fn arrival_of(&self, view: &PlayerView, to: SessionId) -> Option<super::Arrival> {
+    pub(super) fn arrival_of(&self, view: &PlayerView) -> Option<super::Arrival> {
         let Some(class) = self.classes.wire(view.class) else {
             debug!(
                 class = %view.class,
@@ -1996,7 +1995,7 @@ impl WorldHost {
             );
             return None;
         };
-        let mut profile = self.seen_by(to, self.shown_profile(view, class));
+        let mut profile = self.shown_profile(view, class);
         let at = Standing {
             position: std::mem::take(&mut profile.position),
             facing: std::mem::take(&mut profile.facing),
@@ -2027,18 +2026,17 @@ impl WorldHost {
         })
     }
 
-    /// What the other player `to` gets of a level up of `entity`'s player, whose class `wire` is at
+    /// What the other players get of a level up of `entity`'s player, whose class `wire` is at
     /// `progress` now, `levels` higher: its view's changes in place ([`HubEntry::changes`]); `None`
     /// when nothing changes or the builder fails.
     fn level_up_seen(
         &self,
-        to: SessionId,
         entity: EntityId,
         wire: i64,
         progress: Progress,
         levels: u32,
     ) -> Option<RawMessage> {
-        let after = self.seen_by(to, self.shown_profile(&self.view_of(entity)?, wire));
+        let after = self.shown_profile(&self.view_of(entity)?, wire);
         let before = super::before_level_up(&after, progress, levels);
         let ids = self.own_ids(entity);
         let before_ids = self
@@ -2598,63 +2596,6 @@ impl WorldHost {
                 .map_or_else(Vec::new, |frame| vec![(frame, world)]),
             WorldEvent::AbilityEntityGone { entity, position } => {
                 one(protocol::object_despawn(entity.0, *position))
-            }
-            WorldEvent::RampChanged {
-                ninja,
-                enemy,
-                stacks,
-                until,
-            } => {
-                let ramp = revamp::Ramp {
-                    ninja: ninja.0,
-                    enemy: enemy.0,
-                    stacks: *stacks,
-                    until: until.map(at),
-                };
-                one(ramp.to_raw())
-            }
-            WorldEvent::EnemiesMarked {
-                ninja,
-                marked,
-                slashes,
-            } => {
-                let marked = revamp::Marked {
-                    ninja: ninja.0,
-                    enemies: marked.iter().map(|enemy| enemy.0).collect(),
-                    slashes: *slashes,
-                };
-                one(marked.to_raw())
-            }
-            WorldEvent::Slashed {
-                ninja,
-                enemy,
-                from,
-                to: end,
-                number,
-                of,
-                last,
-                at: due,
-                hits,
-            } => {
-                let slash = revamp::Slash {
-                    ninja: ninja.0,
-                    enemy: enemy.0,
-                    number: *number,
-                    of: *of,
-                    last: *last,
-                    at: at(*due),
-                    from: *from,
-                    to: *end,
-                    hits: (hits.iter())
-                        .map(|hit| revamp::SlashHit {
-                            enemy: hit.mob.0,
-                            amount: hit.amount.round() as u64,
-                            critical: hit.critical,
-                            health: hit.health_after.round() as u64,
-                        })
-                        .collect(),
-                };
-                one(slash.to_raw())
             }
             WorldEvent::MinionSpawned(view) => one(self.minion_birth(view, to)),
             WorldEvent::MinionActivated { minion } => one(protocol::object_activation(

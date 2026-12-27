@@ -1988,7 +1988,6 @@ mod tests {
                 shown_name: None,
                 clock: None,
                 started: None,
-                revamps: Vec::new(),
             };
             let joined = host.join(store, join).is_ok();
             let destroy = BuildRequest::Destroy { pos: floor };
@@ -2298,7 +2297,6 @@ mod tests {
                 shown_name: None,
                 clock: None,
                 started: None,
-                revamps: Vec::new(),
             };
             host.join(store, join).unwrap();
             let instance = host.registry().instance(world).unwrap();

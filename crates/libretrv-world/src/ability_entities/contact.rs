@@ -272,10 +272,6 @@ impl Sim {
             place.at = contact.point;
         }
         flight.touched.bodies.insert(target.entity);
-        let creature =
-            |id| self.ents.brain.contains_key(&id) || self.ents.session.contains_key(&id);
-        let first = !flight.touched.met && target.hostile && creature(target.entity);
-        flight.touched.met |= first;
         let area = area_targets(walk, flight, contact.point);
         flight
             .touched
@@ -284,17 +280,7 @@ impl Sim {
         let hits: Vec<Target> = std::iter::once(target.clone()).chain(area).collect();
         let parameters = landed(walk.projectile, flight);
         let who = (walk.id, walk.caster, spare_of(walk.id));
-        let mut events =
-            self.hit_targets(walk.blocks, who, (&hits, &parameters), walk.now, walk.depth);
-        if first {
-            events.extend(self.sword_landed(
-                &walk.prefab.path,
-                walk.caster,
-                target.entity,
-                walk.now,
-            ));
-        }
-        events
+        self.hit_targets(walk.blocks, who, (&hits, &parameters), walk.now, walk.depth)
     }
 
     /// The update `walk`'s viewers are told of `turn`.

@@ -126,8 +126,6 @@ pub(crate) struct Sim {
     pub(crate) pools: BTreeMap<crate::geom::BlockPos, crate::fishing::PoolLeft>,
     /// Its holders' fuel pools ([`crate::fuel`]).
     pub(crate) fuel: crate::fuel::Fuel,
-    /// The revamped ninjas' ramps and slashes ([`crate::revamps::neonninja`]).
-    pub(crate) ninjas: crate::revamps::neonninja::Ninjas,
     /// The A* pops its brains' walks take a tick ([`crate::walks::Budget`]).
     pub(crate) walks: crate::walks::Budget,
     /// Each brain's answer of whether it may take a target, till when it holds
@@ -198,7 +196,6 @@ impl Sim {
             catches: Vec::new(),
             pools: BTreeMap::new(),
             fuel: crate::fuel::Fuel::default(),
-            ninjas: crate::revamps::neonninja::Ninjas::default(),
             walks,
             taken: BTreeMap::new(),
             quiet_slots: false,
@@ -618,7 +615,7 @@ impl Instance {
         path: &str,
         way: ([f32; 3], [f32; 3]),
         now: Instant,
-    ) -> (Vec<Outgoing>, Vec<EntityId>) {
+    ) -> Vec<Outgoing> {
         let (sim, blocks) = self.sim_and_blocks();
         sim.dash(&blocks, owner, path, way, now)
     }

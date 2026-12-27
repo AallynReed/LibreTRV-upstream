@@ -201,36 +201,6 @@ pub struct PlayerView {
     pub moved_at: Option<std::time::Instant>,
 }
 
-/// One hit of a slash that its own event brings ([`WorldEvent::Slashed`]).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SlashHit {
-    pub mob: EntityId,
-    pub amount: f64,
-    pub critical: bool,
-    pub health_after: f64,
-}
-
-impl SlashHit {
-    /// What the creature's hit `event` says of it; `None` for another event.
-    pub(crate) fn of(event: &WorldEvent) -> Option<Self> {
-        match event {
-            WorldEvent::MobHit {
-                mob,
-                amount,
-                critical,
-                health_after,
-                ..
-            } => Some(Self {
-                mob: *mob,
-                amount: *amount,
-                critical: *critical,
-                health_after: *health_after,
-            }),
-            _ => None,
-        }
-    }
-}
-
 /// A replication event. One goes to each player it is for, through every list on its way out, so
 /// its large variants are boxed.
 #[derive(Clone, Debug, PartialEq)]
@@ -1713,43 +1683,6 @@ pub enum WorldEvent {
         player: EntityId,
         /// What its held head scales make.
         factor: f32,
-    },
-    /// A revamped ninja's stacks on an enemy changed ([`crate::revamps`]): to that ninja's player
-    /// alone.
-    RampChanged {
-        ninja: EntityId,
-        enemy: EntityId,
-        /// How many there are now, 0 for none any more.
-        stacks: u32,
-        /// When they go unless another comes; `None` with none.
-        until: Option<Instant>,
-    },
-    /// A revamped ninja's Final Technique hit these on its dash, and `slashes` slashes through them
-    /// are to come: to the players whose clients know the revamp.
-    EnemiesMarked {
-        ninja: EntityId,
-        marked: Vec<EntityId>,
-        slashes: u32,
-    },
-    /// A slash of a Final Technique with its hits, to the players whose clients know the revamp.
-    /// The others are shown a bullet along it, and each creature the slashes of a tick hit as hit
-    /// once ([`WorldEvent::MobHit`]). To all alike go, after it, the hits that killed or provoked
-    /// and those on players.
-    Slashed {
-        ninja: EntityId,
-        /// Who it is for, in its middle.
-        enemy: EntityId,
-        from: [f32; 3],
-        to: [f32; 3],
-        /// Which of the slashes it is, from 1, and of how many.
-        number: u32,
-        of: u32,
-        /// Whether it is the last on this enemy, whose clone then stands at `to`.
-        last: bool,
-        /// When it was due, a tick at most before it is told.
-        at: Instant,
-        /// The hits it brings itself, its enemy's first.
-        hits: Arc<[SlashHit]>,
     },
     /// A bullet or an ability entity went, where it was:
     /// `WORLD_ENTITY_POSITION`.

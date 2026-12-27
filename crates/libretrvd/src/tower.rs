@@ -650,7 +650,6 @@ mod tests {
             shown_name: None,
             clock: None,
             started: None,
-            revamps: Vec::new(),
         };
         let joined = move |store: &mut Store, host: &mut WorldHost| host.join(store, join).is_ok();
         assert!(lobby.host.call_world(joined).await.unwrap());

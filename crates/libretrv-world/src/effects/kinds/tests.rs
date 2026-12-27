@@ -1289,7 +1289,6 @@ fn player_has_hit_window() {
                 form: HitForm::Direct,
                 tags: &[],
                 spike: false,
-                ramps: true,
             };
             let landing = sim.land(target, &blow, now, Rolls::Never).unwrap();
             after.extend(to(&landing.events, 1).into_iter().filter_map(|e| match e {
@@ -1533,7 +1532,6 @@ fn hit_fills_pool_per_second() {
             form,
             tags,
             spike: false,
-            ramps: true,
         };
         sim.land(alice, &hit, now, Rolls::Never);
     };
@@ -1628,7 +1626,6 @@ fn falling_through_share_fires_once() {
             form: HitForm::Direct,
             tags: &[],
             spike: false,
-            ramps: true,
         };
         sim.land(target, &hit, now, Rolls::Never);
         let events = rig.run(ms, ms + 80);
@@ -1727,7 +1724,6 @@ fn brain_hit_fires_f8() {
             form: HitForm::Direct,
             tags: &[],
             spike: false,
-            ramps: true,
         };
         sim.land(alice, &hit, now, Rolls::Never);
         let events = rig.run(ms, ms + 80);
@@ -1807,7 +1803,6 @@ fn low_blow(
         form: HitForm::Direct,
         tags: &[],
         spike: false,
-        ramps: true,
     };
     sim.land(alice, &hit, now, Rolls::Never);
     let events = rig.run(ms, ms + 80);
@@ -1913,7 +1908,6 @@ fn typed_trigger_matches_damage_type() {
             form: HitForm::Direct,
             tags,
             spike: false,
-            ramps: true,
         };
         sim.land(mob, &hit, now, Rolls::Never);
         let events = rig.run(ms, ms + 80);
@@ -1982,7 +1976,6 @@ fn damage_share_moves_quarter() {
             form,
             tags,
             spike: false,
-            ramps: true,
         };
         let landing = sim.land(target, &hit, now, Rolls::Never).unwrap();
         (to(&landing.events, 2).into_iter())
@@ -2258,7 +2251,6 @@ fn crit_on_tags_adds_chance() {
             form: HitForm::Direct,
             tags: &[],
             spike: false,
-            ramps: true,
         };
         let landing = sim.land(mob, &blow, now, Rolls::Never).unwrap();
         let told = to(&landing.events, 1);

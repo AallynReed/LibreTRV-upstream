@@ -267,7 +267,6 @@ fn join_in(
         shown_name: None,
         clock: None,
         started: None,
-        revamps: Vec::new(),
     };
     let (before, present) = f.host.join_deferred(&mut f.store, join).unwrap();
     f.host.client_loaded(&mut f.store, SessionId(n));

@@ -352,10 +352,6 @@ pub struct PlayerSeed {
     /// has ([`Registry::client_loaded`]), no mob fights it (trvd: true for a real client, which
     /// shows a loading screen; a puppet loads nothing). False by [`PlayerSeed::new`].
     pub loading: bool,
-    /// Whether its client knows the class revamps in force, so that it is told what they do in
-    /// their own events ([`crate::revamps`]) rather than shown it as the game's clients are.
-    /// False by [`PlayerSeed::new`].
-    pub knows_revamps: bool,
     /// The player's profession skills and crafting histories ([`crate::crafting`]), from the
     /// host's records. None by [`PlayerSeed::new`].
     pub crafting: Crafting,
@@ -400,7 +396,6 @@ impl PlayerSeed {
             inventory: Inventory::new(),
             starter_items: Vec::new(),
             loading: false,
-            knows_revamps: false,
             crafting: Crafting::default(),
         }
     }
@@ -416,14 +411,6 @@ impl PlayerSeed {
     #[must_use]
     pub fn with_loading(mut self, loading: bool) -> Self {
         self.loading = loading;
-        self
-    }
-
-    /// This seed with a client that knows the class revamps in force, or not (see
-    /// [`PlayerSeed::knows_revamps`]).
-    #[must_use]
-    pub fn with_revamps_known(mut self, knows: bool) -> Self {
-        self.knows_revamps = knows;
         self
     }
 
@@ -3277,7 +3264,6 @@ impl Registry {
                 stats,
                 unbound,
                 loading: seed.loading,
-                knows_revamps: seed.knows_revamps,
                 crafting,
             },
         )?;
@@ -6394,7 +6380,6 @@ impl Registry {
                 // A transfer within the registry moves no client (trvd's world change is a
                 // leave and a join).
                 loading: false,
-                knows_revamps: false,
                 // Its craft ended with the leave (crate::crafting).
                 crafting: player.crafting.kept(),
             },
