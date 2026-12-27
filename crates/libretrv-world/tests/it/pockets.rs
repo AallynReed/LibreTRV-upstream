@@ -2,9 +2,12 @@
 //! in and out of it, and what the world goes on doing around who is in one.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use libretrv_content::tables::{ItemCatalog, ItemDef};
 use libretrv_store::{Aabb, AccountId, Store, WorldId, WorldKind};
+use libretrv_world::inventory::{Container, ContainerKind, Inventory};
 use libretrv_world::pockets::{Corner, PLACES, Space};
 use libretrv_world::stream::{StreamSettings, within_reach};
 use libretrv_world::wear::BlockTool;
@@ -12,9 +15,9 @@ use libretrv_world::worlds::adventure2::{DROWNED, SKYLANDS};
 use libretrv_world::worlds::{TierWorld, WorldKey, ZoneLevel};
 use libretrv_world::{
     AdventureGround, Block, BlockChange, BlockPos, ColumnSet, ColumnTerrain, CornerstoneRejection,
-    CornerstoneSettings, Outgoing, PlayerSeed, PlayerView, PlotSpec, Position, RejectReason,
-    Rotation, SessionId, WorldContent, WorldError, WorldEvent, WorldFactory, WorldSpec,
-    column_origin,
+    CornerstoneSettings, ItemStack, LootDrop, Outgoing, PlayerSeed, PlayerView, PlotSpec, Position,
+    RejectReason, Rotation, SessionId, WorldContent, WorldError, WorldEvent, WorldFactory,
+    WorldSpec, column_origin,
 };
 
 use crate::common::*;
@@ -788,4 +791,46 @@ fn pockets_go_with_their_home() {
             .unwrap()
     });
     goes(|t, _| t.registry.leave(&mut t.store, ALICE).unwrap().events);
+}
+
+/// Loot that waits in a pocket for room in the bag waits beside the home once the pocket goes.
+#[test]
+fn waiting_loot_comes_out() {
+    let potion = ItemDef {
+        category: "Item".into(),
+        ..ItemDef::new("item/zq_potion")
+    };
+    let content = Arc::unwrap_or_clone(content()).with_items(ItemCatalog::from_items(vec![potion]));
+    let content = Arc::new(content);
+    let factory = factory(&content, None);
+    let mut t = Harness::with_factory(Store::open_in_memory().unwrap(), content, factory);
+    let (alice, now) = (t.account("Alice"), Instant::now());
+    let none = Container::new(ContainerKind::Adventure, 0);
+    let seed = PlayerSeed::new(alice).with_inventory(Inventory::empty().with(none));
+    t.registry.join_hub(&mut t.store, ALICE, seed).unwrap();
+    t.place(1, EAST).unwrap();
+    stand(&mut t, alice, 1);
+    (t.registry.enter_pocket(ALICE, alice, 1, now)).unwrap();
+    let drop = LootDrop {
+        owner: ALICE,
+        at: at(&t, ALICE),
+        items: vec![ItemStack::new("item/zq_potion", 1)],
+    };
+    let world = t.registry.world_of(ALICE).unwrap();
+    let left = t.registry.drop_loot(world, drop, now).unwrap();
+    let cube = left.waiting[0].clone();
+    let events = (t.registry.close_pocket(&mut t.store, alice, 1)).unwrap();
+    let told: Vec<&WorldEvent> = events.iter().map(|out| &out.event).collect();
+    let shown = told.iter().find_map(|event| match event {
+        WorldEvent::LootSpawned(shown) => Some(shown),
+        _ => None,
+    });
+    let shown = shown.expect("it lies outside");
+    assert_eq!(
+        corner().space_of(shown.at.x as i32, shown.at.z as i32),
+        Space::World
+    );
+    assert_eq!(shown.cube, cube.cube);
+    let gone = |event: &&&WorldEvent| matches!(event, WorldEvent::LootGone { cube: gone, .. } if *gone == cube.cube);
+    assert_eq!(told.iter().filter(gone).count(), 1);
 }

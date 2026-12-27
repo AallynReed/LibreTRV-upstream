@@ -3,11 +3,11 @@
 //! An owner's selected slot stands on the plot it claimed, its home. Its other slots may stand in
 //! the same world too, each on a lot of its own in the world's outermost corner, which nothing else
 //! uses. Such a place is a [`Space`] of its own: open air around one lot. Only the server takes
-//! anybody from one space into another ([`Instance::take_across`]); a plain move that ends in
-//! another is refused ([`Instance::step_player`]). The columns of a pocket, and what happens in it,
+//! anybody from one space into another (`Instance::take_across`); a plain move that ends in
+//! another is refused (`Instance::step_player`). The columns of a pocket, and what happens in it,
 //! go to those in it alone.
 //!
-//! Who is in a pocket still counts as standing outside, at [`Player::outside`], for all the world
+//! Who is in a pocket still counts as standing outside, at `Player::outside`, for all the world
 //! does around its players: its mobs, its residents, its fog, its zones. Blocks, reach and hits go
 //! by where it is.
 
@@ -55,7 +55,7 @@ pub enum Space {
     Pocket(u8),
 }
 
-/// The hidden corner of a world whose plots take cornerstones: its [`CORNER`] outermost blocks along
+/// The hidden corner of a world whose plots take cornerstones: its 2,048 outermost blocks along
 /// x and z.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Corner {
@@ -794,7 +794,7 @@ impl crate::Registry {
     }
 
     /// The player of `session` was sent `TeleportTo (to)` by the server, out of the pocket it is
-    /// in: it is there now, and everybody is told ([`Instance::take_across`]). Nothing where that is
+    /// in: it is there now, and everybody is told (`Instance::take_across`). Nothing where that is
     /// in its own space, whose moves its client makes. `None`, and nothing done, for a place in a
     /// pocket it isn't in: nothing but [`crate::Registry::enter_pocket`] takes a player there.
     pub fn follow_teleport(

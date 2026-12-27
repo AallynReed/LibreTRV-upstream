@@ -62,7 +62,7 @@ impl Bench {
     /// `present` owners with their five slots saved as builds of `size`, their homes standing.
     fn new(size: Size, present: usize) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let mut store = Store::open(&dir.path().join("trvd.db")).unwrap();
+        let mut store = Store::open(dir.path().join("trvd.db")).unwrap();
         let mut palette = palette();
         for (value, entry) in (1..).zip(&mut palette.entries) {
             entry.raw = [Some(2), Some(0), Some(value)];

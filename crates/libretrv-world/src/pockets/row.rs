@@ -221,7 +221,7 @@ enum Step {
         of: usize,
         slot: usize,
     },
-    Step {
+    GoOut {
         who: usize,
     },
     /// `who` builds in `of`'s slot.
@@ -378,6 +378,8 @@ impl Row {
     /// From now on the store refuses every build, or takes them again.
     fn store_works(&self, works: bool) {
         let conn = rusqlite::Connection::open(&self.path).unwrap();
+        // As the store's own commits: no wait for the disk.
+        conn.pragma_update(None, "synchronous", "OFF").unwrap();
         let each = ["INSERT", "UPDATE"].map(|on| {
             if works {
                 format!("DROP TRIGGER IF EXISTS zq_{on};")
@@ -451,7 +453,7 @@ impl Row {
                 let slot = picks[of];
                 Step::Enter { who, of, slot }
             }
-            34..36 => Step::Step { who },
+            34..36 => Step::GoOut { who },
             36..62 => Step::Edit {
                 who,
                 of,
@@ -696,7 +698,7 @@ impl Row {
                     self.owners[who].inside = Some((of, slot));
                 }
             }
-            Step::Step { who } => {
+            Step::GoOut { who } => {
                 let Some(world) = self.owners[who].world else {
                     return;
                 };
