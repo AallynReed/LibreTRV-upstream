@@ -201,6 +201,36 @@ pub struct PlayerView {
     pub moved_at: Option<std::time::Instant>,
 }
 
+/// One hit of a slash that its own event brings ([`WorldEvent::Slashed`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SlashHit {
+    pub mob: EntityId,
+    pub amount: f64,
+    pub critical: bool,
+    pub health_after: f64,
+}
+
+impl SlashHit {
+    /// What the creature's hit `event` says of it; `None` for another event.
+    pub(crate) fn of(event: &WorldEvent) -> Option<Self> {
+        match event {
+            WorldEvent::MobHit {
+                mob,
+                amount,
+                critical,
+                health_after,
+                ..
+            } => Some(Self {
+                mob: *mob,
+                amount: *amount,
+                critical: *critical,
+                health_after: *health_after,
+            }),
+            _ => None,
+        }
+    }
+}
+
 /// A replication event. One goes to each player it is for, through every list on its way out, so
 /// its large variants are boxed.
 #[derive(Clone, Debug, PartialEq)]
@@ -1701,8 +1731,10 @@ pub enum WorldEvent {
         marked: Vec<EntityId>,
         slashes: u32,
     },
-    /// A slash of a Final Technique, ahead of its hits, to the players whose clients know the
-    /// revamp; the others are shown a bullet along it.
+    /// A slash of a Final Technique with its hits, to the players whose clients know the revamp.
+    /// The others are shown a bullet along it, and each creature the slashes of a tick hit as hit
+    /// once ([`WorldEvent::MobHit`]). To all alike go, after it, the hits that killed or provoked
+    /// and those on players.
     Slashed {
         ninja: EntityId,
         /// Who it is for, in its middle.
@@ -1716,6 +1748,8 @@ pub enum WorldEvent {
         last: bool,
         /// When it was due, a tick at most before it is told.
         at: Instant,
+        /// The hits it brings itself, its enemy's first.
+        hits: Arc<[SlashHit]>,
     },
     /// A bullet or an ability entity went, where it was:
     /// `WORLD_ENTITY_POSITION`.

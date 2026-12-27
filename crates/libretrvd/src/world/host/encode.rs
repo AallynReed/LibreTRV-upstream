@@ -2631,6 +2631,7 @@ impl WorldHost {
                 of,
                 last,
                 at: due,
+                hits,
             } => {
                 let slash = revamp::Slash {
                     ninja: ninja.0,
@@ -2641,6 +2642,14 @@ impl WorldHost {
                     at: at(*due),
                     from: *from,
                     to: *end,
+                    hits: (hits.iter())
+                        .map(|hit| revamp::SlashHit {
+                            enemy: hit.mob.0,
+                            amount: hit.amount.round() as u64,
+                            critical: hit.critical,
+                            health: hit.health_after.round() as u64,
+                        })
+                        .collect(),
                 };
                 one(slash.to_raw())
             }

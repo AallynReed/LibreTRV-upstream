@@ -11,12 +11,12 @@ use std::time::{Duration, Instant};
 use libretrv_content::revamp::{FinalTechnique, Revamp};
 use libretrv_content::tables::{AbilityUses, DamageInfo, EffectDetail, Prefabs, prefab_key};
 
-use super::neonninja::lacks;
+use super::neonninja::{Ninjas, lacks};
 use crate::ability_entities::sweep::first_solid;
 use crate::ability_entities::{EntitySpawn, Target, distance, meets_line};
 use crate::combat::{Dice, HitForm, MOB_HEIGHT};
 use crate::error::WorldError;
-use crate::events::{EntityId, Outgoing, WorldEvent};
+use crate::events::{EntityId, Outgoing, SessionId, SlashHit, WorldEvent};
 use crate::instance::{Hit, Rolls, Sim};
 use crate::motion::Blocks;
 
@@ -77,6 +77,10 @@ impl TechniqueKit {
         })
     }
 
+    pub(super) fn full_charge(&self) -> Duration {
+        seconds(self.rules.charge)
+    }
+
     /// A slash's hit with `stars` held; none counts as one.
     fn hit(&self, stars: f32) -> DamageInfo {
         let met = self.hits.iter().rev().find(|(from, _)| *from <= stars);
@@ -120,6 +124,33 @@ pub(super) struct Technique {
     cloned: Vec<EntityId>,
     /// Who the last slash was for.
     before: Option<EntityId>,
+}
+
+impl Ninjas {
+    /// Takes `event`, a creature's hit, where it is a slash's that only took health: whether it
+    /// did. Any other is told by itself, and ends what was gathered of its creature.
+    pub(crate) fn gathers(&mut self, event: &WorldEvent) -> bool {
+        let Some((ninja, gathering)) = &mut self.gathering else {
+            return false;
+        };
+        let WorldEvent::MobHit {
+            mob,
+            attacker,
+            died,
+            provoked,
+            ..
+        } = event
+        else {
+            return false;
+        };
+        // Another's is one that this one set off.
+        if *died || *provoked || attacker != ninja {
+            self.gathered.remove(mob);
+            return false;
+        }
+        gathering.push(event.clone());
+        true
+    }
 }
 
 /// One of `among`, drawn, not `but` while there is another; `None` of none.
@@ -237,6 +268,12 @@ impl Sim {
                 self.ninjas.techniques.push(technique);
             }
         }
+        let gathered = std::mem::take(&mut self.ninjas.gathered);
+        if self.players.values().any(|player| !player.knows_revamps) {
+            let gathered: Vec<WorldEvent> = gathered.into_values().collect();
+            let told = self.to_all_each(&gathered).into_iter();
+            events.extend(told.filter(|told| !self.knows(told.to)));
+        }
         events
     }
 
@@ -300,17 +337,26 @@ impl Sim {
             ramps,
         };
         let mut landed = Vec::new();
+        self.ninjas.gathering = Some((ninja, Vec::new()));
         let whole = blow(1.0, technique.gem);
         let landing = self.land(enemy, &whole, now, Rolls::Given(&damage, 0));
         landed.extend(landing.into_iter().flat_map(|landing| landing.events));
-        if technique.gem {
-            landed.extend(self.add_stack(ninja, enemy, now));
-        }
         let part = blow(kit.rules.collateral, false);
         for other in others {
             let landing = self.land(other, &part, now, Rolls::Given(&damage, 0));
             landed.extend(landing.into_iter().flat_map(|landing| landing.events));
         }
+        if technique.gem {
+            landed.extend(self.add_stack(ninja, enemy, now));
+        }
+        let gathered = self.ninjas.gathering.take().map(|(_, hits)| hits);
+        let gathered = gathered.unwrap_or_default();
+        let hits = gathered.iter().filter_map(SlashHit::of).collect();
+        let last_of = gathered.into_iter().filter_map(|hit| match hit {
+            WorldEvent::MobHit { mob, .. } => Some((mob, hit)),
+            _ => None,
+        });
+        self.ninjas.gathered.extend(last_of);
         let left = technique.order.len();
         let last = !technique.order.contains(&enemy) || self.ents.dead(enemy);
         let last = last && !technique.cloned.contains(&enemy);
@@ -323,8 +369,9 @@ impl Sim {
             of: technique.of,
             last,
             at: technique.due,
+            hits,
         }));
-        events.extend(self.show_slash(blocks, kit, ninja, (from, to), now));
+        events.extend(self.show_slash(blocks, kit, (ninja, enemy), (from, to), now));
         events.extend(landed);
         if self.ents.dead(enemy) {
             events.extend(self.lose_marked(blocks, kit, technique, enemy, now));
@@ -372,30 +419,30 @@ impl Sim {
         self.spawn_at(blocks, spawn, now, 0)
     }
 
-    /// `event`, one of a revamp's own, to the players whose clients know it.
-    fn to_knowing(&self, event: &WorldEvent) -> Vec<Outgoing> {
-        let knowing = self
-            .players
-            .iter()
-            .filter(|(_, player)| player.knows_revamps);
-        Outgoing::each(knowing.map(|(&session, _)| session), event).collect()
+    /// Whether the client of `session`'s player knows the revamps.
+    fn knows(&self, session: SessionId) -> bool {
+        (self.players.get(&session)).is_some_and(|player| player.knows_revamps)
     }
 
-    /// What the clients that know nothing of a slash of `ninja` along `(from, to)` see of it: a
-    /// bullet that meets nothing. None where all know.
+    /// `event`, one of a revamp's own, to the players whose clients know it.
+    fn to_knowing(&self, event: &WorldEvent) -> Vec<Outgoing> {
+        let mut events = self.to_all(event);
+        events.retain(|told| self.knows(told.to));
+        events
+    }
+
+    /// What the clients that know nothing of a slash of `ninja` on `enemy` along `(from, to)` see
+    /// of it: a bullet that meets nothing. None where all know.
     fn show_slash(
         &mut self,
         blocks: &Blocks,
         kit: &TechniqueKit,
-        ninja: EntityId,
+        (ninja, enemy): (EntityId, EntityId),
         (from, to): ([f32; 3], [f32; 3]),
         now: Instant,
     ) -> Vec<Outgoing> {
-        let others = self
-            .players
-            .iter()
-            .filter(|(_, player)| !player.knows_revamps);
-        let others: Vec<_> = others.map(|(&session, _)| session).collect();
+        let mut others = self.told_of_cast(enemy);
+        others.retain(|&session| !self.knows(session));
         if others.is_empty() {
             return Vec::new();
         }

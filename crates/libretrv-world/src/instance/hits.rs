@@ -1117,8 +1117,10 @@ impl Sim {
         };
         // A provoking hit takes the walking slow off its sheet (crate::mobs::sheet).
         mind.sheet.follow(&mut event);
-        // To those shown the mob (`super::sight`).
-        out.events.extend(self.to_all(&event));
+        // To those shown the mob (`super::sight`), but for a slash's, which its own event tells.
+        if !self.ninjas.gathers(&event) {
+            out.events.extend(self.to_all(&event));
+        }
         if !died {
             out.events
                 .extend(self.knock_mob(struck, (before - health_after, max)));

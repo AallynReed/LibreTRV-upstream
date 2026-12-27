@@ -2713,6 +2713,7 @@ mod progression;
 mod protection;
 mod quest_ledger;
 mod rested;
+mod revamp_load;
 mod revamps;
 mod riding;
 mod sessions;

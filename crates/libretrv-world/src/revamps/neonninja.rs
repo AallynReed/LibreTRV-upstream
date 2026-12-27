@@ -56,6 +56,12 @@ impl NinjaKit {
         }))
     }
 
+    /// How long the ability `ability` is held for its full charge: Final Technique alone.
+    #[must_use]
+    pub fn full_charge(&self, ability: &str) -> Option<Duration> {
+        (self.is_technique(ability)).then(|| self.technique.full_charge())
+    }
+
     /// Whether `ability` is Final Technique, whose cooldown begins at its release.
     pub(crate) fn is_technique(&self, ability: &str) -> bool {
         self.technique.ability == ability
@@ -75,6 +81,10 @@ pub(crate) struct Ninjas {
     /// The enemy each ninja's energy swords last hit first.
     swords: BTreeMap<EntityId, EntityId>,
     pub(super) techniques: Vec<Technique>,
+    /// The ninja whose slash lands now, with its hits; `None` while none does.
+    pub(super) gathering: Option<(EntityId, Vec<WorldEvent>)>,
+    /// The last such hit of the tick on each creature, for the clients that know no slash.
+    pub(super) gathered: BTreeMap<EntityId, WorldEvent>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

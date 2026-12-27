@@ -9,6 +9,7 @@ use crate::generated::exe_103_457::AuthSessionData;
 use crate::limits::ParseLimits;
 use crate::raw::{FieldsError, RawField, RawMessage, RawValue};
 use crate::typed::{EnvelopePayload, Message};
+use crate::wire::{Reader, put_varint, zigzag_decode, zigzag_encode};
 
 /// The inner type of [`known`]'s `AUTH_SESSION_DATA`, `{0: a list of names}`.
 pub const KNOWN: u32 = 0x5256_0001;
@@ -104,10 +105,12 @@ impl Marked {
     }
 }
 
-/// One slash of a Final Technique, sent on the world connection as it comes, ahead of the messages
-/// of its hits: `{0: the ninja's entity, 1: the enemy's it is for, 2: which slash, from 1, 3: of
-/// how many, 4: whether it is the last on this enemy, 5: when it was due, on the world's clock in
-/// seconds, 6: from where to where, six little-endian f32}`.
+/// One slash of a Final Technique, sent on the world connection as it comes: `{0: the ninja's
+/// entity, 1: the enemy's it is for, 2: which slash, from 1, 3: of how many, 4: whether it is the
+/// last on this enemy, 5: when it was due, on the world's clock in seconds, 6: from where to
+/// where, six little-endian f32, 7: its hits}`. A hit is three varints: the zigzag of its enemy's
+/// entity less that of the hit before it (0 at first), twice the damage plus 1 if critical, and
+/// the health left.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Slash {
     pub ninja: u64,
@@ -120,6 +123,50 @@ pub struct Slash {
     pub at: f64,
     pub from: [f32; 3],
     pub to: [f32; 3],
+    /// Its enemy's first, then those of whoever else was on its line. A hit that killed or
+    /// provoked, or on a player, is not among them: it comes after, as any other hit does.
+    pub hits: Vec<SlashHit>,
+}
+
+/// One hit of a [`Slash`], on a creature that lives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SlashHit {
+    pub enemy: u64,
+    pub amount: u64,
+    pub critical: bool,
+    /// The health the hit left.
+    pub health: u64,
+}
+
+impl SlashHit {
+    fn write(hits: &[Self]) -> Vec<u8> {
+        let (mut out, mut before) = (Vec::new(), 0u64);
+        for hit in hits {
+            let step = hit.enemy.wrapping_sub(before).cast_signed();
+            put_varint(&mut out, zigzag_encode(step));
+            put_varint(&mut out, hit.amount << 1 | u64::from(hit.critical));
+            put_varint(&mut out, hit.health);
+            before = hit.enemy;
+        }
+        out
+    }
+
+    fn read(bytes: &[u8]) -> Option<Vec<Self>> {
+        let (mut reader, mut before) = (Reader::new(bytes), 0u64);
+        let mut hits = Vec::new();
+        while !reader.is_empty() {
+            let step = zigzag_decode(reader.read_varint().ok()?);
+            before = before.wrapping_add_signed(step);
+            let amount = reader.read_varint().ok()?;
+            hits.push(Self {
+                enemy: before,
+                amount: amount >> 1,
+                critical: amount & 1 != 0,
+                health: reader.read_varint().ok()?,
+            });
+        }
+        Some(hits)
+    }
 }
 
 impl Slash {
@@ -139,6 +186,7 @@ impl Slash {
                 RawField::uint(4, u64::from(self.last)),
                 RawField::f64(5, self.at),
                 RawField::bytes(6, line),
+                RawField::bytes(7, SlashHit::write(&self.hits)),
             ],
         }
     }
@@ -164,6 +212,7 @@ impl Slash {
             at: held.seconds(5)?,
             from: [a, b, c],
             to: [d, e, f],
+            hits: SlashHit::read(held.value(7)?.as_bytes()?)?,
         })
     }
 }
@@ -270,6 +319,18 @@ mod tests {
             at: 12.25,
             from: [1.5, -2.0, 3.0],
             to: [4.0, 5.0, -6.5],
+            hits: [
+                (70_000, 1_234_567, true),
+                (69_990, 0, false),
+                (u64::MAX, 7, false),
+            ]
+            .map(|(enemy, amount, critical)| SlashHit {
+                enemy,
+                amount,
+                critical,
+                health: 22_200_000,
+            })
+            .into(),
         };
         assert_eq!(
             Marked::from_raw(&again(marked.to_raw())),

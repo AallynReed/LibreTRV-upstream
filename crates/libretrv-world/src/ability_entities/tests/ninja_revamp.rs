@@ -202,6 +202,7 @@ impl Used {
                     of,
                     last,
                     at,
+                    hits,
                     ..
                 } => {
                     let due = at.duration_since(rig.t0).as_millis() as u64;
@@ -213,7 +214,9 @@ impl Used {
                         of: *of,
                         last: *last,
                         at: (due, ms),
-                        hit: Vec::new(),
+                        hit: (hits.iter())
+                            .map(|hit| (hit.mob, hit.amount as i64, hit.critical))
+                            .collect(),
                         middle: rig.view().sim.box_centre(*enemy, rig.at(ms)),
                     });
                 }
@@ -223,7 +226,7 @@ impl Used {
                     critical,
                     ..
                 } => {
-                    // A clone's end is a hit too.
+                    // One that killed; a clone's end is a hit too.
                     if let Some(slash) = self.slashes.last_mut().filter(|s| s.at.1 == ms) {
                         slash.hit.push((*mob, *amount as i64, *critical));
                     }
@@ -402,11 +405,17 @@ fn release_marks_and_slashes_follow() {
 }
 
 /// A client that knows nothing of the revamp is told of no slash; it is shown a bullet that runs
-/// along each and meets nothing.
+/// along each and meets nothing, and what the slashes of a tick did to a creature as one hit.
+/// Players too far off to be shown the enemy are told of none of it.
 #[test]
 fn other_clients_are_shown_a_bullet() {
     let (mut rig, _) = ninja();
-    rig.mob_at(tough(), 4.5, 0.5);
+    rig.join_armed(3, |seed| seed.with_revamps_known(true));
+    rig.join(4);
+    for far in [3, 4] {
+        rig.place(far, 200.5, 0.5);
+    }
+    let mob = rig.mob_at(tough(), 4.5, 0.5);
     let done = 10;
     rig.input(1, 0, begin(ITEM, 1, TECHNIQUE));
     let aim = AbilityInput::PositionTarget {
@@ -441,7 +450,33 @@ fn other_clients_are_shown_a_bullet() {
     let (velocity, life) = (view.velocity.unwrap(), view.life.unwrap());
     let flown = [0, 1, 2].map(|k| from[k] + velocity[k] * life);
     assert!(distance(flown, end) < 1e-3);
-    let events = rig.tick(done + 300);
+    let of_slash = |event: &WorldEvent| {
+        matches!(
+            event,
+            WorldEvent::Slashed { .. }
+                | WorldEvent::MobHit { .. }
+                | WorldEvent::AbilityEntitySpawned(_)
+        )
+    };
+    for far in [3, 4] {
+        assert!(told_of(&events, far, of_slash).is_empty());
+    }
+    // The next two slashes at one tick.
+    let hits = |events: &[Outgoing], session| -> Vec<f64> {
+        let hit = |event: &&WorldEvent| match event {
+            WorldEvent::MobHit {
+                mob: hit,
+                health_after,
+                ..
+            } if *hit == mob => Some(*health_after),
+            _ => None,
+        };
+        to(events, session).iter().filter_map(hit).collect()
+    };
+    assert_eq!((hits(&events, 1).len(), hits(&events, 2).len()), (0, 1));
+    let events = rig.tick(done + 350);
+    let left = rig.instance().sim.ents.vitals.get(&mob).unwrap().now();
+    assert_eq!((hits(&events, 1), hits(&events, 2)), (vec![], vec![left]));
     let gone = |event: &WorldEvent| matches!(event, WorldEvent::AbilityEntityGone { .. });
     let of = |session| told_of(&events, session, gone).len();
     assert_eq!((of(1), of(2)), (0, 1));
