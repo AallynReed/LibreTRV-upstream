@@ -1024,6 +1024,8 @@ struct Asked {
     multishot: Option<Volley>,
     /// Whether the owner or an effect it holds is tagged [`Animated::NO_DODGE`].
     no_dodge: bool,
+    /// Whether the owner's class has a weapon bound ([`crate::instance::Sim::armed`]).
+    armed: bool,
     /// The owner's cave module tools by path, each with what its suit's upgrades and its held
     /// module modifiers add to its 0x382 ([`crate::geode::tools::asked`]): each runs whatever its
     /// readiness. Empty outside a cave.
@@ -1622,10 +1624,15 @@ impl Player {
             UseKind::Thrower(throw) => self
                 .energy(now)
                 .may_begin(throw_cost(ability, throw), EnergyRule::AboveZero),
+            // Never without a weapon (`FUN_14075b4d0`). The others' copies would refuse such a
+            // begin: their player stands still, then is where its own client flew it.
             UseKind::Dash(Dash { cost, .. })
             | UseKind::Rush(Rush { cost, .. })
-            | UseKind::Leap(LeapUse { cost, .. })
-            | UseKind::Blink(Blink { cost, .. }) => self
+            | UseKind::Leap(LeapUse { cost, .. }) => {
+                let energy = self.energy(now);
+                scene.asked.armed && energy.may_begin(*cost as f32, EnergyRule::AboveZero)
+            }
+            UseKind::Blink(Blink { cost, .. }) => self
                 .energy(now)
                 .may_begin(*cost as f32, EnergyRule::AboveZero),
             UseKind::Melee(melee) => self
@@ -3119,6 +3126,7 @@ impl Instance {
             breath: None,
             multishot: None,
             no_dodge: self.sim.holds_tag(holder, Animated::NO_DODGE),
+            armed: self.sim.armed(holder),
             tools: crate::geode::tools::asked(self, holder),
         }
     }

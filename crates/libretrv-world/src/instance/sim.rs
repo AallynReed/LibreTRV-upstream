@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-use libretrv_content::tables::Prefab;
+use libretrv_content::tables::{Prefab, slot_type};
 
 use super::{Broken, Health, Instance, Player, Vitals};
 use crate::abilities::Release;
@@ -17,6 +17,7 @@ use crate::effects::{EffectStore, Pickup};
 use crate::entities::{Birth, Entities, Marked};
 use crate::events::{EntityId, EntityIds, Outgoing, SessionId, WorldEvent};
 use crate::geom::Position;
+use crate::inventory::{ContainerKind, class_slot};
 use crate::motion::Blocks;
 use crate::stats::STAT_COUNT;
 use crate::terrain::TerrainGenerator;
@@ -350,6 +351,19 @@ impl Sim {
         let class = self.player_of(id)?.1.class;
         let number = self.class_numbers.get(&class)?;
         i64::try_from(*number).ok()
+    }
+
+    /// Whether the class of the player whose entity is `id` has a weapon bound: a piece in its
+    /// weapon slot that the player did not unbind (`FUN_1407c1c90` of slot type 0).
+    pub(crate) fn armed(&self, id: EntityId) -> bool {
+        let Some((_, player)) = self.player_of(id) else {
+            return false;
+        };
+        let number = self.class_numbers.get(&player.class).copied();
+        let number = number.unwrap_or(player.class.0 as usize);
+        let held = player.inventory.container(ContainerKind::Class);
+        let weapon = class_slot(number, slot_type::WEAPON).and_then(|at| held?.get(at));
+        weapon.is_some() && !player.unbound.contains(&slot_type::WEAPON)
     }
 
     /// Where `id`, a player, a mob, an ability entity, a prop or an ally of the instance, stands at
