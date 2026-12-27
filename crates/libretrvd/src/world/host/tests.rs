@@ -2708,6 +2708,7 @@ mod paragon;
 mod patron;
 mod pickers;
 mod placed_objects;
+mod pockets;
 mod prefs;
 mod progression;
 mod protection;

@@ -4107,11 +4107,10 @@ impl WorldHost {
         self.entry.equipment(&profile, placeable)
     }
 
-    /// Where `session`'s player stands in its world, feet in blocks.
+    /// Where `session`'s player stands in its world, feet in blocks, or for one in a pocket where it
+    /// went in (`libretrv_world::pockets`).
     pub(crate) fn position_of(&self, session: SessionId) -> Option<[f32; 3]> {
-        let world = self.registry.world_of(session)?;
-        let player = self.registry.instance(world)?.player(session)?;
-        Some(player.position.to_array())
+        Some(self.registry.outside_of(session)?.to_array())
     }
 
     /// The frame `session`'s world connection sends right after its `WORLD_TRANSFER`: in a delve's
@@ -4258,6 +4257,9 @@ impl WorldHost {
             return;
         };
         let to = [position.x, position.y, position.z];
+        if !self.stays(session, position, arrived) {
+            return;
+        }
         if !self.check_move(session, to, time, arrived, excused) {
             return;
         }
@@ -4476,16 +4478,26 @@ impl WorldHost {
             return;
         }
         let relays = std::mem::take(&mut self.relays);
+        // Those from a pocket go to those in it (`libretrv_world::pockets`).
+        let pockets = self.registry.has_pockets();
+        let registry = &self.registry;
+        let inside = |from| registry.outside_of(from) != registry.place_of(from);
+        let inside: Vec<bool> = (relays.iter())
+            .map(|relay| pockets && inside(relay.from))
+            .collect();
         for (session, member) in &mut self.members {
             let world = self.registry.world_of(*session);
             let puppet = matches!(member.seat, Seat::Puppet { .. });
             // [`WorldHost::shown_to`].
             let shown = |mover| puppet || !self.hidden.contains(&mover);
-            let due = relays.iter().filter(|relay| {
-                Some(relay.world) == world && relay.from != *session && shown(relay.mover)
+            let due = relays.iter().zip(&inside).filter(|&(relay, inside)| {
+                Some(relay.world) == world
+                    && relay.from != *session
+                    && shown(relay.mover)
+                    && (!inside || registry.sees(*session, relay.from))
             });
             let parts: Vec<(Part, Delivery)> = due
-                .map(|relay| (Part::Shared(Arc::clone(&relay.frame)), relay.delivery))
+                .map(|(relay, _)| (Part::Shared(Arc::clone(&relay.frame)), relay.delivery))
                 .collect();
             if !parts.is_empty() {
                 let pushed = member.world.send_parts(parts);
@@ -8175,10 +8187,15 @@ impl WorldHost {
                 looks.insert(player.0, change);
             }
         }
+        let pockets = self.registry.has_pockets();
         for Outgoing { to, event } in events {
             if let Some(about) = event_subject(&event)
-                && !self.shown_to(about, to)
+                && self.hidden_from(about, to)
             {
+                continue;
+            }
+            // What happens in a pocket goes to those in it (`libretrv_world::pockets`).
+            if pockets && !self.registry.tells(to, &event) {
                 continue;
             }
             self.count(to, &event);
@@ -8480,9 +8497,17 @@ impl WorldHost {
     }
 
     /// Whether the player of `to` is told of the player entity `about`: always, unless `about` is
-    /// a hidden puppet's, which only puppets are told of.
+    /// a hidden puppet's or in a pocket `to` isn't in (`libretrv_world::pockets`).
     fn shown_to(&self, about: u64, to: SessionId) -> bool {
-        !self.hidden.contains(&about) || self.is_puppet(to)
+        let seen = |other: &SessionId| *other == to || self.registry.sees(to, *other);
+        !self.hidden_from(about, to)
+            && (!self.registry.has_pockets()
+                || self.by_entity.get(&EntityId(about)).is_none_or(seen))
+    }
+
+    /// Whether `about` is a hidden puppet's, which only puppets are told of, and `to` is none.
+    fn hidden_from(&self, about: u64, to: SessionId) -> bool {
+        self.hidden.contains(&about) && !self.is_puppet(to)
     }
 
     /// Whether `session` is a puppet's.

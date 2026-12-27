@@ -144,6 +144,7 @@ pub mod npcs;
 mod objects;
 pub mod pads;
 pub mod placement_rules;
+pub mod pockets;
 pub mod progress;
 pub mod progression;
 pub mod provisional;

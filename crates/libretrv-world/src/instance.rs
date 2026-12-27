@@ -52,11 +52,12 @@ use crate::loot::LootClock;
 use crate::mobs::{Act, MobSeed, MobView, mob_place, settle};
 use crate::motion::Blocks;
 use crate::objects::{self, MAX_WORLD_OBJECTS, ObjectSpec, ObjectView};
+use crate::pockets::{Corner, Space};
 use crate::progress::Progress;
 use crate::provisional;
 use crate::registry::{MobsSpawned, ToolHits};
 use crate::stats::StatSheet;
-use crate::stream::{ColumnViews, Heading, MAX_STREAM_RADIUS, StreamSettings};
+use crate::stream::{ColumnViews, Extent, Heading, MAX_STREAM_RADIUS, StreamSettings};
 use crate::terrain::TerrainGenerator;
 use crate::wear::BlockTool;
 
@@ -67,6 +68,7 @@ pub(crate) use hits::{
 mod press;
 mod sight;
 pub use sight::ViewData;
+pub(crate) use sight::about;
 mod sim;
 pub(crate) use sim::Sim;
 mod rest;
@@ -231,6 +233,9 @@ pub(crate) struct Player {
     /// Whether it plays its class as a trial, a class it does not own (`crate::class`).
     pub(crate) trial: bool,
     pub(crate) position: Position,
+    /// While it is in a pocket, where it was before it went into any, which it still counts as
+    /// standing at ([`Player::outside`]). Set by [`Instance::take_across`] alone.
+    pub(crate) entered_from: Option<Position>,
     pub(crate) rotation: Rotation,
     /// Where it comes back after a death or a knockout in an adventure2 world: the arrival of its
     /// own start, picked when it joins (`Instance::arrival_now`). On the official server a respawn
@@ -496,7 +501,7 @@ impl Death {
 }
 
 impl Player {
-    fn view(&self) -> PlayerView {
+    pub(crate) fn view(&self) -> PlayerView {
         PlayerView {
             entity: self.entity,
             account: self.account,
@@ -690,7 +695,7 @@ pub struct Instance {
     pub(crate) sim: Sim,
     /// Which map columns each player holds, and the entries sent before a join
     /// ([`crate::stream`]).
-    views: ColumnViews,
+    pub(crate) views: ColumnViews,
     /// The loot cubes in flight and the players' notices due ([`crate::loot`]).
     loot: LootClock,
     /// The woken dungeons ([`crate::dungeon_runs`]).
@@ -899,12 +904,34 @@ impl Instance {
             .into_iter()
             .map(Protection::from)
             .collect();
-        let (edits, stats) = EditLayer::load(store, world.id, &content.blocks)?;
+        let (mut edits, stats) = EditLayer::load(store, world.id, &content.blocks)?;
+        // The config's plots, plus those of an adventure ground or the hub's generated ground on
+        // their lots.
+        let mut specs = config.plots.clone();
+        specs.extend(ground_of(&*generator).map_or_else(Vec::new, |ground| ground.plots()));
+        specs.extend(hub_ground_of(&*generator).map_or_else(Vec::new, |hub| hub.plots()));
+        // The corner is the pockets' alone (crate::pockets): a plot there is left out, and what was
+        // built or placed there before stays in the store.
+        let corner = Corner::of(&config.bounds).filter(|_| !specs.is_empty());
+        let hidden =
+            |[x, z]: [i32; 2]| corner.is_some_and(|corner| corner.space_of(x, z) != Space::World);
+        specs.retain(|spec| !hidden(spec.origin));
+        if let Some((corner, terrain)) = corner.zip(generator.columns()) {
+            terrain.set_corner(corner);
+        }
+        let aside = edits.set_aside(|pos| hidden([pos.x, pos.z]));
+        if aside > 0 {
+            warn!(world = %world.id, aside, "edits in the hidden corner are left out");
+        }
         let mut objects = BTreeMap::new();
         let mut object_cells = HashMap::new();
         let mut anchors = HashMap::new();
         for object in store.objects().list(world.id)? {
             let view = ObjectView::from(object);
+            if hidden([view.cell.x, view.cell.z]) {
+                warn!(world = %world.id, object = %view.id, "an object in the hidden corner is left out");
+                continue;
+            }
             object_cells.insert(view.cell, view.id);
             // An object stored before its cell was kept gets it now.
             if let Some(cell) = anchor_of(&content, &view) {
@@ -923,24 +950,20 @@ impl Instance {
             objects = objects.len(),
             "instance loaded"
         );
-        // The config's plots, plus those of an adventure ground or the hub's generated ground on
-        // their lots.
-        let mut specs = config.plots.clone();
-        specs.extend(ground_of(&*generator).map_or_else(Vec::new, |ground| ground.plots()));
-        specs.extend(hub_ground_of(&*generator).map_or_else(Vec::new, |hub| hub.plots()));
         let plots = Plots::new(world.id, &specs, &areas, &ids);
         let views = ColumnViews::new(config.stream);
         let walkers = crate::npcs::Walkers::with_entry(&config.entry_walkers);
         let spawner =
             crate::spawner::Spawner::with_buried(store.worlds().dead_residents(world.id)?);
         let world_type = crate::converters::world_type(world.kind);
-        let sim = Sim::new(
+        let mut sim = Sim::new(
             Arc::clone(&content),
             ids,
             &*generator,
             world.pvp,
             world_type,
         );
+        sim.corner = corner;
         let turf = crate::grow::Turf::new(world.id);
         Ok(Self {
             world,
@@ -1267,7 +1290,7 @@ impl Instance {
         standing.map(PlacedCornerstone::view)
     }
 
-    /// The plots, by their lots' columns.
+    /// The plots, by their lots' columns, those of the pockets that stand among them.
     pub fn plots(&self) -> impl Iterator<Item = PlotView> + '_ {
         self.plots.iter().map(|plot| PlotView {
             id: plot.id,
@@ -1278,6 +1301,7 @@ impl Instance {
                 .cornerstone
                 .as_deref()
                 .is_some_and(PlacedCornerstone::damageable),
+            pocket: plot.pocket,
         })
     }
 
@@ -1583,10 +1607,11 @@ impl Instance {
     /// Whether the player of `session` holds the map column of `cell` ([`crate::stream`]). With
     /// map streaming, it holds a column its entry or streaming sent it that has not left its
     /// circle since. It always does where the world streams no columns, and for a player that
-    /// receives none ([`crate::PlayerSeed::columns`]). Placed objects reach the players that hold
-    /// their column.
+    /// receives none ([`crate::PlayerSeed::columns`]). A pocket's column those in it alone hold
+    /// ([`crate::pockets`]). Placed objects reach the players that hold their column.
     pub fn has_column(&self, session: SessionId, cell: BlockPos) -> bool {
-        !self.keeps_views() || self.views.holds(session, column_origin(cell.x, cell.z))
+        self.sim.sees_into(session, self.space_of(cell))
+            && (!self.keeps_views() || self.views.holds(session, column_origin(cell.x, cell.z)))
     }
 
     /// Whether the world keeps which columns its players hold: its terrain is made of map columns
@@ -1636,11 +1661,7 @@ impl Instance {
         let cells: Vec<BlockPos> = changes.iter().map(|change| change.pos).collect();
         self.wake_changes(&cells, were);
         self.club_light_changed(&cells);
-        let event = WorldEvent::BlocksChanged(changes);
-        match except {
-            Some(session) => self.to_others(session, &event),
-            None => self.to_all(&event),
-        }
+        self.tell_cells(changes, except)
     }
 
     /// The plot whose lot holds `pos`, if one does ([`crate::flow`]'s lot rule).
@@ -1683,6 +1704,7 @@ impl Instance {
             plots: &self.plots,
             club: self.club_access(),
             ground: ground_of(&*self.generator).map(|ground| &**ground),
+            corner: self.sim.corner,
         }
     }
 
@@ -1818,6 +1840,7 @@ impl Instance {
             trial: arrival.trial,
             position: own.map_or_else(|| self.generator.spawn(), |(at, _)| at),
             arrival: own.map(|(_, back)| back),
+            entered_from: None,
             rotation: Rotation::default(),
             velocity: [0.0; 3],
             chosen_block: None,
@@ -2018,6 +2041,11 @@ impl Instance {
         moved_at: Option<Instant>,
     ) -> Result<(Vec<Outgoing>, bool), WorldError> {
         let world = self.world.id;
+        let player = (self.sim.players.get(&session)).ok_or(WorldError::UnknownSession(session))?;
+        if !self.stays(player, position) {
+            return Err(WorldError::OtherSpace(world));
+        }
+        let hidden = self.sim.space_at(position.to_array()) != Space::World;
         // A fall out of a minigame's map kills, and one out of the world is put back, before the
         // bounds refuse it (crate::void_rescue).
         let at = moved_at.or(self.last_tick);
@@ -2038,6 +2066,7 @@ impl Instance {
         if !valid {
             return Err(WorldError::InvalidPosition(world));
         }
+        debug_assert_eq!(mover.entered_from.is_some(), hidden, "outside of a pocket");
         mover.position = position;
         mover.rotation = rotation;
         mover.velocity = if velocity.iter().all(|v| v.is_finite()) {
@@ -2058,7 +2087,9 @@ impl Instance {
         if !everyone {
             self.move_in_range(session, position, &moved, &mut events);
         }
-        events.extend(self.explore(session, position.to_array(), false));
+        if !hidden {
+            events.extend(self.explore(session, position.to_array(), false));
+        }
         self.keep_footing(session);
         if let Some(now) = moved_at.or(self.last_tick) {
             events.extend(self.follow_liquid(session, now));
@@ -2471,8 +2502,9 @@ impl Instance {
             harvested.extend(lot.harvest(&meets, allowed, now, content));
         });
         let plants = harvested.iter().map(|plant| (plant.pos, Some(plant.state)));
-        let shown = (!harvested.is_empty()).then(|| WorldEvent::PlantsHarvested(plants.collect()));
-        let events = shown.map_or_else(Vec::new, |shown| self.to_all(&shown));
+        let shown = (harvested.first())
+            .map(|first| self.to_space(first.pos, &WorldEvent::PlantsHarvested(plants.collect())));
+        let events = shown.unwrap_or_default();
         (harvested, events)
     }
 
@@ -2517,12 +2549,13 @@ impl Instance {
 
     /// A garden plant's upkeep entity `upkeep` taken away, as a placed object is
     /// ([`Instance::take_object`]), for every player present.
-    fn upkeep_gone(&self, upkeep: &ObjectView) -> Vec<Outgoing> {
-        self.to_all(&WorldEvent::ObjectRemoved {
+    pub(crate) fn upkeep_gone(&self, upkeep: &ObjectView) -> Vec<Outgoing> {
+        let gone = WorldEvent::ObjectRemoved {
             id: upkeep.id,
             cell: upkeep.cell,
             entity: upkeep.entity,
-        })
+        };
+        self.to_space(upkeep.cell, &gone)
     }
 
     /// The state of the garden plant at `pos` the client is shown (crate::garden).
@@ -2951,11 +2984,12 @@ impl Instance {
         let held = self.anchors.remove(&object.cell).is_some();
         let entity = object.entity;
         debug!(world = %self.world.id, object = %id, "object removed");
-        let mut events = self.to_all(&WorldEvent::ObjectRemoved {
+        let gone = WorldEvent::ObjectRemoved {
             id,
             cell: object.cell,
             entity,
-        });
+        };
+        let mut events = self.to_space(object.cell, &gone);
         // What its cell covered shows again: a removal alone gives back air.
         let block = self.block_at(object.cell);
         if held && !block.is_air() {
@@ -3016,9 +3050,9 @@ impl Instance {
         let Some(ground) = self.adventure_ground() else {
             return Vec::new();
         };
-        let objects = origins
-            .iter()
-            .flat_map(|&origin| ground.harvest_objects(origin));
+        // Nothing of the ground grows in the hidden corner (crate::pockets).
+        let grown = origins.iter().filter(|&&[x, z]| self.is_ground(x, z));
+        let objects = grown.flat_map(|&origin| ground.harvest_objects(origin));
         let standing = objects.filter(|object| {
             let [x, y, z] = object.cell;
             !object.live && self.edits.get(BlockPos::new(x, y, z)).is_none()
@@ -3038,7 +3072,7 @@ impl Instance {
         use crate::adventure::harvest::{Form, wild_cell};
         let [x, y, z] = wild_cell(entity.0)?;
         let pos = BlockPos::new(x, y, z);
-        let ground = self.adventure_ground()?;
+        let ground = self.adventure_ground().filter(|_| self.is_ground(x, z))?;
         let grown = ground.harvest_in([x, z], [x, z]);
         let plant = grown.into_iter().find(|grown| grown.at == [x, y, z])?;
         let Form::Wild { tag, .. } = &plant.plant.form else {
@@ -3076,7 +3110,7 @@ impl Instance {
     /// an adventure's harvest layer (crate::adventure::harvest). Or it is a plant of a delve's
     /// dressing or room ([`crate::delves::ground::DelveGround::plant_at`]).
     pub(crate) fn generated_plant_tag(&self, pos: BlockPos) -> Option<String> {
-        if self.edits.get(pos).is_some() {
+        if self.edits.get(pos).is_some() || !self.is_ground(pos.x, pos.z) {
             return None;
         }
         let plant = match self.adventure_ground() {
@@ -3196,7 +3230,8 @@ impl Instance {
         let player = self.sim.players.get(&session);
         let Some((block, heading)) = player.and_then(|player| {
             let heading = Heading::new(player.rotation.yaw, player.velocity);
-            Some((player.position.block()?, heading))
+            let centre = self.stream_centre(player, player.position);
+            Some((centre.block()?, heading))
         }) else {
             return Vec::new();
         };
@@ -3207,7 +3242,10 @@ impl Instance {
             session,
             [block.x, block.z],
             heading,
-            &self.config.bounds,
+            Extent {
+                bounds: &self.config.bounds,
+                corner: self.sim.corner,
+            },
             budget,
             &mut |origin| terrain.is_none_or(|terrain| terrain.is_ready(origin)),
             &mut missing,
@@ -3230,11 +3268,12 @@ impl Instance {
         if !self.keeps_views() || !self.views.streams() {
             return (Vec::new(), false);
         }
-        let Some(block) = to.block() else {
+        let player = self.sim.players.get(&session);
+        let centre = player.map_or(to, |player| self.stream_centre(player, to));
+        let Some(block) = centre.block() else {
             return (Vec::new(), false);
         };
         // It stands once there: only its look counts.
-        let player = self.sim.players.get(&session);
         let heading = player.map(|player| Heading::looking(player.rotation.yaw));
         let heading = heading.unwrap_or_default();
         let terrain = self.generator.columns();
@@ -3243,7 +3282,10 @@ impl Instance {
             session,
             [block.x, block.z],
             heading,
-            &self.config.bounds,
+            Extent {
+                bounds: &self.config.bounds,
+                corner: self.sim.corner,
+            },
             budget,
             &mut |origin| terrain.is_none_or(|terrain| terrain.is_ready(origin)),
             &mut missing,
@@ -3673,7 +3715,7 @@ impl Instance {
             .players
             .values()
             .filter(|player| player.death.is_none())
-            .map(|player| player.position.to_array())
+            .map(|player| player.outside().to_array())
             .collect();
         // Woken by a player near: within the wake reach, or a mob-less dungeon's standing reach;
         // its teleporters standing from the first time a player comes within the standing reach,
@@ -3685,7 +3727,9 @@ impl Instance {
             let mut covering = Vec::new();
             let nearby = ground
                 .iter()
-                .flat_map(|ground| ground.dungeons_covering(x, z, farthest));
+                .flat_map(|ground| ground.dungeons_covering(x, z, farthest))
+                .filter(|dungeon| self.is_ground(dungeon.origin[0], dungeon.origin[2]));
+            let nearby: Vec<_> = nearby.collect();
             for dungeon in nearby {
                 if dungeon.covers(x, z, standing) {
                     events.extend(self.stand_teleporters(&dungeon));
@@ -4477,7 +4521,7 @@ impl Instance {
             .players
             .values()
             .filter(|player| player.death.is_none())
-            .map(|player| player.position.to_array())
+            .map(|player| player.outside().to_array())
             .collect();
         // A resident sleeps by the ground plane, so that a player underground keeps the mobs of the
         // ground above it, and wakes in 3D (births within about 64 blocks of the player).
@@ -4664,7 +4708,7 @@ impl Instance {
         let players = self.sim.players.iter();
         let living = players.filter(|(_, player)| player.death.is_none());
         let at = |player: &Player| {
-            let [x, _, z] = player.position.to_array();
+            let [x, _, z] = player.outside().to_array();
             column_origin(x.floor() as i32, z.floor() as i32)
         };
         let living = living.map(|(&session, player)| (session, at(player)));
@@ -4712,6 +4756,7 @@ impl Instance {
     fn lay_of(&self, mut origins: Vec<[i32; 2]>) -> Option<crate::spawner::Lay> {
         // A square's columns overlap another's: each is laid once.
         let mut seen = HashSet::new();
+        origins.retain(|&[x, z]| self.is_ground(x, z));
         origins.retain(|at| !self.spawner.columns.contains_key(at) && seen.insert(*at));
         if origins.is_empty() || self.world.kind.is_club() {
             return None;
@@ -5936,6 +5981,13 @@ impl Instance {
         spawn: Option<Position>,
         now: Instant,
     ) -> Vec<Outgoing> {
+        // Out of its pocket first, seen again by the others.
+        let across = match (spawn, self.sim.players.get(&session)) {
+            (Some(at), Some(player)) if player.death.is_some() && !self.stays(player, at) => {
+                self.take_across(session, at, now)
+            }
+            _ => Vec::new(),
+        };
         let sim = &mut self.sim;
         let Some(player) = sim.players.get_mut(&session) else {
             return Vec::new();
@@ -5967,7 +6019,8 @@ impl Instance {
             tombstone: tombstone.as_ref().map(|(tombstone, _)| *tombstone),
         };
         debug!(player = %entity, raised, "a dead player respawned at the spawn");
-        let mut events = self.to_all(&event);
+        let mut events = across;
+        events.extend(self.to_all(&event));
         // Its tombstone goes with it (1/1, in the frame of its teleport), and its 0x26 is
         // reset where it died in a liquid (1/1, a lava death; trvd sends it to every player).
         events.extend(self.tombstone_gone(session, tombstone));
@@ -6847,7 +6900,14 @@ impl Instance {
     /// hold its column.
     fn raise_cornerstones(&mut self, now: Instant) -> Vec<Outgoing> {
         let timing = self.content.data.tuning().cornerstones;
-        let ids: Vec<EntityId> = self.plots.standing().map(|plot| plot.id).collect();
+        let rising = self.plots.standing().filter(|plot| {
+            let build = plot.cornerstone.as_deref();
+            build.is_some_and(|build| build.next(&timing).is_some())
+        });
+        let mut rising: Vec<([i32; 2], EntityId)> =
+            rising.map(|plot| (plot.spec.origin, plot.id)).collect();
+        rising.sort_unstable();
+        let ids = rising.into_iter().map(|(_, id)| id);
         let mut events = Vec::new();
         for id in ids {
             while let Some(plot) = self.plots.get(id)

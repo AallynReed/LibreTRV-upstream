@@ -40,6 +40,7 @@ use crate::mobs::{MobSeed, MobView};
 use crate::new_start::{self, NewStart};
 use crate::objects::{ObjectItem, ObjectSpec, ObjectView};
 use crate::pads::Pads;
+use crate::pockets::Space;
 use crate::progress::{Progress, Track};
 use crate::provisional;
 use crate::stats::{POWER_RANK, Restat, STAT_COUNT};
@@ -3357,7 +3358,8 @@ impl Registry {
         let instance = self.instances.get(&world)?;
         let home = instance.home(account).map(|(_, slot)| slot);
         let mut slots = instance.slots_standing(account);
-        slots.sort_by_key(|&slot| Some(slot) != home);
+        // The pockets go while their home stands: who is in one is put out beside it.
+        slots.sort_by_key(|&slot| Some(slot) == home);
         let (mut builds, mut events) = (Vec::new(), Vec::new());
         for slot in slots {
             if let Some((build, gone, saved)) =
@@ -3367,6 +3369,7 @@ impl Registry {
                 events.extend(gone);
             }
         }
+        builds.reverse();
         Some(PickedUp { builds, events })
     }
 
@@ -3380,10 +3383,12 @@ impl Registry {
         (account, slot): (AccountId, u8),
         part_of_move: bool,
     ) -> Option<(PlacedCornerstone, Vec<Outgoing>, Saved)> {
-        let (cornerstone, mut events) =
-            self.instances
-                .get_mut(&world)?
-                .take_cornerstone(account, slot, part_of_move)?;
+        let instance = self.instances.get_mut(&world)?;
+        let (cornerstone, mut events) = if instance.pocket_of(account, slot).is_some() {
+            instance.take_pocket(account, slot, Instant::now())?
+        } else {
+            instance.take_cornerstone(account, slot, part_of_move)?
+        };
         events.extend(self.return_unspent(world, &cornerstone));
         if !cornerstone.is_unsaved() {
             return Some((cornerstone, events, Ok(None)));
@@ -3409,16 +3414,22 @@ impl Registry {
     }
 
     /// Drops the unspent items of `cornerstone`, just picked up from `world`, to its owner while it
-    /// is there; a leaving owner's go into its bag ([`Registry::leave`]).
+    /// is there, a pocket's at its feet; a leaving owner's go into its bag ([`Registry::leave`]).
     fn return_unspent(&mut self, world: WorldId, cornerstone: &PlacedCornerstone) -> Vec<Outgoing> {
         let Some(session) = self.session_of(cornerstone.owner()) else {
             return Vec::new();
         };
+        let feet = self.outside_of(session).and_then(Position::block);
         let now = Instant::now();
-        let unspent = cornerstone.unspent().into_iter();
-        unspent
-            .flat_map(|(cell, item)| self.drop_object_item(world, session, (cell, item), now))
-            .collect()
+        let mut events = Vec::new();
+        for (cell, item) in cornerstone.unspent() {
+            let hidden = self
+                .instance(world)
+                .is_some_and(|instance| instance.space_of(cell) != Space::World);
+            let at = feet.filter(|_| hidden).unwrap_or(cell);
+            events.extend(self.drop_object_item(world, session, (at, item), now));
+        }
+        events
     }
 
     /// Drops the item of an object taken away at `cell` to `session`'s player.
@@ -5848,10 +5859,7 @@ impl Registry {
         let (_, instance) = self.located(session)?;
         let site = instance.cornerstone_site(session, plot)?;
         let volume = site.band();
-        let moved_from = instance
-            .plots()
-            .find(|view| view.owner == Some(owner))
-            .map(|view| view.id);
+        let moved_from = instance.home(owner).map(|(plot, _)| plot);
         let known = self.slots_known(session);
         let settings = CornerstoneSettings::load(store, owner)?.known_to(known);
         let mut events = Vec::new();
@@ -5877,10 +5885,7 @@ impl Registry {
             }
             None => self.saved_content(store, owner, settings)?,
         };
-        // Its garden caught up to the wall clock before its build rises (crate::garden).
-        let wall = self.wall_ms(now);
-        let (voxels, garden) = (&mut content.voxels, &mut content.garden);
-        content.unsaved |= garden::grow(voxels, garden, owner, wall, &self.content).changed();
+        self.catch_up(owner, &mut content, now);
         let (slot, revision, restored, dropped) = (
             content.settings.slot,
             content.revision,
@@ -5899,6 +5904,27 @@ impl Registry {
             dropped,
             events,
         })
+    }
+
+    /// The garden of `content`, `owner`'s, caught up to the wall clock at `now` before its build
+    /// stands (crate::garden).
+    fn catch_up(&self, owner: AccountId, content: &mut Content, now: Instant) {
+        let wall = self.wall_ms(now);
+        let (voxels, garden) = (&mut content.voxels, &mut content.garden);
+        content.unsaved |= garden::grow(voxels, garden, owner, wall, &self.content).changed();
+    }
+
+    /// [`Registry::saved_content`], its garden caught up to `now`.
+    fn caught_up(
+        &self,
+        store: &mut Store,
+        owner: AccountId,
+        settings: CornerstoneSettings,
+        now: Instant,
+    ) -> Result<Content, WorldError> {
+        let mut content = self.saved_content(store, owner, settings)?;
+        self.catch_up(owner, &mut content, now);
+        Ok(content)
     }
 
     /// Returns the content `owner`'s cornerstone is placed with in the slot `settings` selects: a
@@ -6252,6 +6278,8 @@ impl Registry {
         } else {
             settings.slot
         };
+        let (_, instance) = self.located(session)?;
+        let standing = instance.home(owner);
         let stored = CornerstoneSettings {
             slot: kept,
             ..settings
@@ -6260,7 +6288,6 @@ impl Registry {
         (store.profile()).set_extras(owner, &[(cornerstone::SETTINGS_KEY, &stored)])?;
         let instance = self.located_mut(session)?;
         let mut events = instance.set_cornerstone_damage(owner, settings.damageable);
-        let standing = instance.home(owner);
         if let Some((plot, _)) = standing.filter(|&(_, slot)| slot != settings.slot) {
             if let Some(picked) = self.pick_up(store, world, owner, false) {
                 events.extend(picked.events);
@@ -6285,11 +6312,10 @@ impl Registry {
             return Err(CornerstoneRejection::NoSlot(slot).into());
         }
         let (_, instance) = self.located(session)?;
-        let standing = instance.home(owner).filter(|&(_, of)| of == slot);
+        let home = instance.home(owner);
+        let stands = instance.slots_standing(owner).contains(&slot);
         let mut events = Vec::new();
-        if standing.is_some()
-            && let Some(picked) = self.pick_up(store, world, owner, false)
-        {
+        if stands && let Some(picked) = self.pick_up(store, world, owner, false) {
             events = picked.events;
         }
         self.pending_saves.remove(&(owner, slot));
@@ -6298,10 +6324,74 @@ impl Registry {
         let revision = store.cornerstones().save(owner, slot, None, &empty, None)?;
         store.cornerstones().set_name(owner, slot, None)?;
         info!(account = %owner, slot, revision, "cornerstone slot cleared");
-        if let Some((plot, _)) = standing {
+        if let Some((plot, _)) = home.filter(|_| stands) {
             events = self.claim_again(store, session, plot, events, now);
         }
         Ok(events)
+    }
+
+    /// Stands `owner`'s build of `slot` in a pocket ([`crate::pockets`]) of the world its
+    /// cornerstone stands in, at `now`: a failed save of that slot, else its latest revision, as a
+    /// claim places it. Its number among the world's pockets.
+    pub fn stand_pocket(
+        &mut self,
+        store: &mut Store,
+        owner: AccountId,
+        slot: u8,
+        now: Instant,
+    ) -> Result<u8, WorldError> {
+        if usize::from(slot) >= cornerstone::SLOTS {
+            return Err(CornerstoneRejection::NoSlot(slot).into());
+        }
+        let world = *(self.cornerstone_hosts.get(&owner)).ok_or(CornerstoneRejection::NotPlaced)?;
+        let entity = (self.session_of(owner))
+            .and_then(|session| Some(self.player(session)?.entity))
+            .ok_or(CornerstoneRejection::NotPlaced)?;
+        let instance = (self.instances.get(&world)).ok_or(WorldError::UnknownWorld(world))?;
+        if instance.slots_standing(owner).contains(&slot) {
+            return Err(CornerstoneRejection::Standing(slot).into());
+        }
+        let settings = CornerstoneSettings {
+            slot,
+            ..CornerstoneSettings::load(store, owner)?
+        };
+        let content = self.caught_up(store, owner, settings, now)?;
+        let instance = (self.instances.get_mut(&world)).ok_or(WorldError::UnknownWorld(world))?;
+        let place = instance.stand_pocket((owner, entity), content, now)?;
+        self.pending_saves.remove(&(owner, slot));
+        Ok(place)
+    }
+
+    /// Takes `owner`'s build of `slot` out of its pocket and saves it if it changed; who is in it
+    /// is put out beside its home's lot.
+    pub fn close_pocket(
+        &mut self,
+        store: &mut Store,
+        owner: AccountId,
+        slot: u8,
+    ) -> Result<Vec<Outgoing>, WorldError> {
+        let world = *(self.cornerstone_hosts.get(&owner)).ok_or(CornerstoneRejection::NotPlaced)?;
+        let instance = (self.instances.get(&world)).ok_or(WorldError::UnknownWorld(world))?;
+        let (_, lot) = (instance.pocket_of(owner, slot)).ok_or(CornerstoneRejection::NotPlaced)?;
+        // Its posts' trades end before its fixtures go (crate::trade).
+        let its = |object: &ObjectView| object.is_fixture() && lot.local_of(object.cell).is_some();
+        let ends = self.end_posts_where(world, Instant::now(), its);
+        self.trade_ends.extend(ends);
+        let taken = self.take_up(store, world, (owner, slot), false);
+        let (_, events, _) = taken.ok_or(CornerstoneRejection::NotPlaced)?;
+        Ok(events)
+    }
+
+    /// The slots of `owner`'s builds that stand, and which of them is its cornerstone's; the others
+    /// are in pockets.
+    #[must_use]
+    pub fn standing_slots(&self, owner: AccountId) -> (Vec<u8>, Option<u8>) {
+        let world = self.cornerstone_hosts.get(&owner);
+        let Some(instance) = world.and_then(|world| self.instances.get(world)) else {
+            return (Vec::new(), None);
+        };
+        let home = instance.home(owner).map(|(_, slot)| slot);
+        (instance.slots_standing(owner), home)
     }
 
     /// Imports a cornerstone for `trvctl cornerstone import`: `build`
@@ -7181,9 +7271,8 @@ struct Fell<'a> {
 
 /// The biome of the block `pos` of `instance`, an adventure world's or the Sky Realm's.
 fn biome_of(instance: &Instance, pos: BlockPos) -> Option<crate::worlds::Biome> {
-    let ground = instance.adventure_ground()?;
-    let zone = ground.zone_at(pos.x, pos.z)?;
-    Some(ground.recipe().zones[zone].biome)
+    let at = pos.to_array().map(|v| v as f32);
+    Some(instance.sim.zone_at(at)?.biome)
 }
 
 /// The zone level loot rolls at for what falls at `at` in `instance`: [`zone_of`]'s, else 1.

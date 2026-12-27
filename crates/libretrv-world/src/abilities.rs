@@ -3416,11 +3416,14 @@ impl Instance {
     }
 
     /// Records `owner` at `to` with no word to its client, whose own move took it there; not past
-    /// the world's bounds, as a move (`Instance::move_player`).
-    fn land(&mut self, owner: EntityId, to: [f32; 3]) {
+    /// the world's bounds nor into another space, as a move (`Instance::move_player`).
+    pub(crate) fn land(&mut self, owner: EntityId, to: [f32; 3]) {
         let landed = Position::new(to[0], to[1], to[2]);
         let config = self.config();
-        if landed.is_near(&config.bounds, config.movement_margin) {
+        let space = self.sim.space_at(to);
+        let from = self.sim.player_of(owner).map(|(_, player)| player.position);
+        let stays = from.is_some_and(|from| self.sim.space_at(from.to_array()) == space);
+        if stays && landed.is_near(&config.bounds, config.movement_margin) {
             let mut players = self.sim.players.values_mut();
             if let Some(player) = players.find(|player| player.entity == owner) {
                 player.position = landed;

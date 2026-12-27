@@ -340,6 +340,8 @@ pub struct PlotView {
     pub owner: Option<AccountId>,
     /// Whether that cornerstone is damageable ([`CornerstoneSettings::damageable`]).
     pub damageable: bool,
+    /// Whether it is a pocket's ([`crate::pockets`]), which nobody claims.
+    pub pocket: bool,
 }
 
 /// One plot of an instance, with the cornerstone standing on it.
@@ -350,6 +352,8 @@ pub(crate) struct Plot {
     /// Placed and taken by [`Plots::stand`] and [`Plots::take`] alone, which keep the index of
     /// the standing ones. Boxed: a world has hundreds of plots and few stand.
     pub(crate) cornerstone: Option<Box<PlacedCornerstone>>,
+    /// Whether it is a pocket's ([`crate::pockets`]), there only while its build stands.
+    pub(crate) pocket: bool,
 }
 
 impl Plot {
@@ -412,6 +416,7 @@ impl Plots {
                     id,
                     spec,
                     cornerstone,
+                    pocket: false,
                 },
             );
         }
@@ -497,9 +502,9 @@ impl Plots {
         self.by_origin.get(self.standing.get(&(owner, slot))?)
     }
 
-    /// The plot `owner` claimed, on which its cornerstone stands.
+    /// The plot `owner` claimed, on which its cornerstone stands; its other builds are in pockets.
     pub(crate) fn home(&self, owner: AccountId) -> Option<&Plot> {
-        self.owned(owner).next()
+        self.owned(owner).find(|plot| !plot.pocket)
     }
 
     /// `cornerstone` stands on the plot `id`. Whether it does: not where there is no such plot,
@@ -518,7 +523,34 @@ impl Plots {
         true
     }
 
-    /// `owner`'s build of `slot` taken off its plot, with the plot's id.
+    /// [`Plots::stand`] on a plot of its own at `spec`, a pocket's, shown as `id`.
+    pub(crate) fn stand_in_pocket(
+        &mut self,
+        id: EntityId,
+        spec: PlotSpec,
+        cornerstone: PlacedCornerstone,
+    ) -> bool {
+        if self.by_origin.contains_key(&spec.origin) {
+            return false;
+        }
+        let plot = Plot {
+            id,
+            spec,
+            cornerstone: None,
+            pocket: true,
+        };
+        self.by_origin.insert(spec.origin, plot);
+        self.by_id.insert(id, spec.origin);
+        let stands = self.stand(id, cornerstone);
+        if !stands {
+            self.by_origin.remove(&spec.origin);
+            self.by_id.remove(&id);
+        }
+        stands
+    }
+
+    /// `owner`'s build of `slot` taken off its plot, with the plot's id; a pocket's plot goes with
+    /// it.
     pub(crate) fn take(
         &mut self,
         owner: AccountId,
@@ -526,7 +558,12 @@ impl Plots {
     ) -> Option<(EntityId, PlacedCornerstone)> {
         let origin = self.standing.remove(&(owner, slot))?;
         let plot = self.by_origin.get_mut(&origin)?;
-        Some((plot.id, *plot.cornerstone.take()?))
+        let (id, pocket, cornerstone) = (plot.id, plot.pocket, plot.cornerstone.take());
+        if pocket {
+            self.by_origin.remove(&origin);
+            self.by_id.remove(&id);
+        }
+        Some((id, *cornerstone?))
     }
 
     /// What the cornerstone standing in the column of `pos` shows there, if it shows it.
@@ -742,6 +779,23 @@ impl PlacedCornerstone {
         cornerstone.writes = writes.into_iter().map(|(index, _)| index).collect();
         cornerstone.stage = Stage::Building { sent: 0, steps };
         cornerstone
+    }
+
+    /// [`PlacedCornerstone::new`] in a pocket, where nothing else shows and nobody watches it rise:
+    /// whole and ready at once.
+    pub(crate) fn standing(
+        permit: PlotPermit,
+        content: Content,
+        ground: Block,
+        ids: &EntityIds,
+        now: Instant,
+    ) -> Self {
+        let mut build = Self::new(permit, content, ground, ids, now, |_| true, |_, _| false);
+        build.stage = Stage::Ready {
+            at: now,
+            lit: LIT_CHUNKS,
+        };
+        build
     }
 
     pub(crate) fn owner(&self) -> AccountId {
@@ -1156,7 +1210,7 @@ impl PlacedCornerstone {
             slot: self.slot,
             band: self.volume(),
             blocks: self.voxels.len(),
-            unsaved: self.unsaved,
+            unsaved: self.is_unsaved(),
             revision: self.revision,
         }
     }
@@ -1403,7 +1457,7 @@ impl PlacedCornerstone {
 
     /// Whether it is due a save at `now`: unsaved since a flush first saw it `delay` ago.
     pub(crate) fn save_due(&mut self, delay: Duration, now: Instant) -> bool {
-        if !self.unsaved {
+        if !self.is_unsaved() {
             return false;
         }
         let seen = *self.unsaved_seen.get_or_insert(now);

@@ -56,7 +56,7 @@ impl WorldHost {
         };
         let Some(plot) = instance
             .plots()
-            .find(|plot| i64::try_from(plot.id.0) == Ok(subject))
+            .find(|plot| i64::try_from(plot.id.0) == Ok(subject) && !plot.pocket)
         else {
             return false;
         };
@@ -190,8 +190,9 @@ impl WorldHost {
         Some((view.entity.0, name.unwrap_or_default()))
     }
 
-    /// The plots the cornerstones of `account`'s player stand on in its world, by entity id, and
-    /// whether each is damageable.
+    /// The plot the cornerstone of `account`'s player stands on in its world, by entity id, and
+    /// whether it is damageable. Its other builds are in pockets (`libretrv_world::pockets`), which
+    /// 0x96 says nothing of.
     pub(super) fn placed_plots(&self, account: AccountId) -> Vec<(u64, PlotSpec, bool)> {
         let instance = self
             .session_of_account(account)
@@ -200,7 +201,7 @@ impl WorldHost {
         instance.map_or_else(Vec::new, |instance| {
             instance
                 .plots()
-                .filter(|plot| plot.owner == Some(account))
+                .filter(|plot| plot.owner == Some(account) && !plot.pocket)
                 .map(|plot| (plot.id.0, plot.spec, plot.damageable))
                 .collect()
         })
@@ -309,10 +310,13 @@ impl WorldHost {
                 owner,
                 damageable,
             } => {
-                if let Some((entity, _)) = self.shown_owner(owner) {
+                let shown = plot_of(plot);
+                if let Some((entity, _)) = self.shown_owner(owner)
+                    && shown.is_some_and(|plot| !plot.pocket)
+                {
                     frame.push(protocol::owner_damage(entity, plot.0, damageable));
                 }
-                if plot_of(plot).is_some_and(|plot| holds(&plot)) {
+                if shown.is_some_and(|plot| holds(&plot)) {
                     frame.push(protocol::plot_damage(plot.0, damageable));
                 }
             }
