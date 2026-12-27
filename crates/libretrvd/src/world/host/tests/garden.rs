@@ -1105,6 +1105,7 @@ fn compost_bobble_seeds_and_alchemy() {
         player_factor: 1.0,
         unique: false,
         immunity: Vec::new(),
+        clock: Default::default(),
         removable: false,
         factor: 1.0,
     };

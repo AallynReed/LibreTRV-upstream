@@ -3,10 +3,11 @@
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock};
+use std::time::Instant;
 
 use libretrv_codec::RawMessage;
 use libretrv_content::tables::{
-    Category, EffectDetail, FamiliarForm, FuelDef, GRAPPLE_ATTACH_COMPONENT,
+    Category, EffectClock, EffectDetail, FamiliarForm, FuelDef, GRAPPLE_ATTACH_COMPONENT,
     INTERACTION_REQUIREMENT_COMPONENT, NO_RIDE_COMPONENT, POLYMORPH_COMPONENT, RESIZE_COMPONENT,
     SLOT_SWAP_COMPONENT, slot_type,
 };
@@ -2408,8 +2409,8 @@ impl WorldHost {
                     .map_or_else(Vec::new, one)
             }
             // The patch to everyone, and its `ResetActivationTime` on a player holder to that
-            // player alone; without the patch,
-            // the RPC alone.
+            // player alone; without the patch, the RPC alone. An effect on the real clock has none
+            // beside its patch (`FUN_1406bc770`): the RPC sets f5 and f15 (`FUN_1406bc830`).
             WorldEvent::EffectRefreshed {
                 holder,
                 effect,
@@ -2419,6 +2420,7 @@ impl WorldHost {
                 start,
                 grown,
                 patch,
+                clock,
                 ..
             } => {
                 if !patch {
@@ -2433,7 +2435,7 @@ impl WorldHost {
                     id: effect.0,
                     component: *component,
                     source: source.map(|source| source as u64),
-                    start: at(*start),
+                    start: self.effect_start(to, *clock, *start),
                     grown,
                 };
                 let Some(patch) = effects(
@@ -2445,7 +2447,8 @@ impl WorldHost {
                     return Some(Vec::new());
                 };
                 let mut frame = vec![patch];
-                if own(*holder) || self.session_of_entity(*holder).is_none() {
+                let hears = own(*holder) || self.session_of_entity(*holder).is_none();
+                if hears && *clock != EffectClock::Real {
                     frame.push(protocol::effect_refresh_rpc(holder.0, effect.0, *component));
                 }
                 vec![(frame, world)]
@@ -2874,6 +2877,21 @@ impl WorldHost {
         Some(protocol::object_activation(mob.0, activation))
     }
 
+    /// An effect's `start` as `to`'s client is sent it, its time running on `clock`.
+    pub(super) fn effect_start(
+        &self,
+        to: SessionId,
+        clock: EffectClock,
+        start: Instant,
+    ) -> protocol::EffectStart {
+        let at = self.world_time_at(to, start);
+        match clock {
+            EffectClock::World => protocol::EffectStart::World(at),
+            EffectClock::Real => protocol::EffectStart::Real(self.registry.wall_ms(start)),
+            EffectClock::Played => protocol::EffectStart::Played(at, start.elapsed().as_secs_f32()),
+        }
+    }
+
     /// Builds the 0x102 add of `effect` on `holder` ([`protocol::effects_update`]), with its times
     /// in the clock of `to`'s world; a grapple's attach as the official server sends it.
     fn effect_add<'a>(
@@ -2885,19 +2903,18 @@ impl WorldHost {
         let at = |instant| self.world_time_at(to, instant);
         let prefabs = &self.registry.content().prefabs;
         let forms = &self.registry.content().forms;
-        let found = (effect.component == GRAPPLE_ATTACH_COMPONENT)
-            .then(|| prefabs.get(&effect.prefab))
-            .flatten();
-        if let Some(EffectDetail::GrappleAttach(attach)) =
-            found.and_then(|found| Some(&found.effect.as_ref()?.detail))
-        {
+        let found = (prefabs.get(&effect.prefab)).and_then(|found| found.effect.as_ref());
+        let clock = found.map_or_else(EffectClock::default, |found| found.base.clock);
+        let start = self.effect_start(to, clock, effect.start);
+        let grapple = found.filter(|_| effect.component == GRAPPLE_ATTACH_COMPONENT);
+        if let Some(EffectDetail::GrappleAttach(attach)) = grapple.map(|found| &found.detail) {
             return protocol::EffectAdd {
                 id: effect.effect.0,
                 prefab: GRAPPLE_CARRIER,
                 component: effect.component,
                 holder: holder.0,
                 source: Some(holder.0),
-                start: at(effect.start),
+                start,
                 next_tick: None,
                 swapped_from: None,
                 slot_types: &attach.slot_types,
@@ -2916,7 +2933,7 @@ impl WorldHost {
             holder: holder.0,
             // The id's eight bytes as they are.
             source: effect.source.map(|source| source as u64),
-            start: at(effect.start),
+            start,
             next_tick: effect.next_tick.map(at),
             swapped_from: (effect.component == SLOT_SWAP_COMPONENT)
                 .then(|| self.swapped_from(holder, &effect.prefab))

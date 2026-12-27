@@ -498,7 +498,7 @@ pub struct BirthEffect {
     pub team: i64,
     /// The entity it came from, 0x0C f2: the holder.
     pub from: EntityId,
-    /// Its start on the instance's clock, section 0 f5.
+    /// Its start on the instance's clock.
     pub start: Instant,
     /// Whether 0xD4 f1 carries `transient`.
     pub transient: bool,

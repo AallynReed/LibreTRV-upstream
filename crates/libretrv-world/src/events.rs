@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
+use libretrv_content::tables::EffectClock;
 use libretrv_store::{AccountId, ObjectId, WorldId, WorldKind};
 
 use crate::block::Block;
@@ -1411,8 +1412,8 @@ pub enum WorldEvent {
     // Effects ([`crate::effects`])
     /// An effect was added to `holder` ([`crate::effects`]). It carries what the 0x102 add
     /// carries: its map, its id, its prefab and the wire id of its effect component. Then its
-    /// section 0 f1 and f5, and its caster and the caster's team (0x0C f0 and f1). Last, its 0xD4
-    /// `transient` and its kind's fields.
+    /// section 0 f1 and its start, and its caster and the caster's team (0x0C f0 and f1). Last,
+    /// its 0xD4 `transient` and its kind's fields.
     EffectAdded {
         /// The holder, section 0 f0.
         holder: EntityId,
@@ -1429,8 +1430,8 @@ pub enum WorldEvent {
         caster: EntityId,
         /// The caster's team, 0x0C f1.
         team: i64,
-        /// Its start on the instance's clock, section 0 f5 in the world clock's seconds once the
-        /// host has turned it ([`crate::effects`]).
+        /// Its start on the instance's clock, which the host turns to the one its time runs on
+        /// ([`EffectClock`]).
         start: Instant,
         /// Whether 0xD4 f1 carries `transient`.
         transient: bool,
@@ -1444,8 +1445,8 @@ pub enum WorldEvent {
     },
     /// A held effect was refreshed in place. Every player present gets the 0x102 patch of its
     /// effect component. Then comes `ResetActivationTime` with the component's index, an effect
-    /// RPC of mode 1. On a player holder it goes to that player's session alone. On any other
-    /// holder it's assumed to go to everyone.
+    /// RPC of mode 1, unless its time runs on the real clock. On a player holder it goes to that
+    /// player's session alone. On any other holder it's assumed to go to everyone.
     EffectRefreshed {
         holder: EntityId,
         /// The effect's id.
@@ -1457,8 +1458,7 @@ pub enum WorldEvent {
         index: u64,
         /// The patched section 0 f1, where its add carried one; `None` leaves it as it was.
         source: Option<i64>,
-        /// The refresh on the instance's clock, section 0 f5 in the world clock's seconds once the
-        /// host has turned it ([`crate::effects`]).
+        /// The refresh on the instance's clock, its new start.
         start: Instant,
         /// The hits of a damage over time the refresh grew, in the patch to everyone (exe
         /// reads).
@@ -1467,6 +1467,8 @@ pub enum WorldEvent {
         /// ([`crate::effects::Via::System`]). Its refresh is just its `ResetActivationTime`, sent
         /// to its player holder.
         patch: bool,
+        /// The clock its time runs on, by which the patch carries its start.
+        clock: EffectClock,
     },
     /// A held trigger's first activation in a delve's world, its event heard and its cooldown
     /// free, before its chance (an empty patch of its 0x102 entry, custom_raw `0100`,
