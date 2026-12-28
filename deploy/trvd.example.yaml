@@ -505,3 +505,21 @@ auth:
   # passive listener cannot read the session. Off refuses a client whose kit has server.pem,
   # require one whose kit lacks it: hand out a new kit after a change.
   key_exchange: require
+
+# What the LibreTRV launcher (https://github.com/RickSteadX/LibreTRV-Launcher) learns at
+# auth.public_url/launcher.json: the addresses above, and these. A player signs in there, and the
+# launcher starts the game signed in.
+launcher:
+  # The server's name, in the launcher's title.
+  name: LibreTRV
+  # The host of the game's files (docs/server.md of the launcher), without a trailing /. Absent, the
+  # launcher takes a folder that has them.
+  # files: https://files.example.org
+
+# The HTTP API at auth.public_url/api/v1/ (docs/api.md): the server's data as JSON, for a dashboard or
+# another program.
+api:
+  enabled: false
+  # Parts that stay off while it is on: status, boards, players, market, clubs, winners, events, or me
+  # (a signed-in player's own data).
+  off: []

@@ -389,14 +389,27 @@ impl Decoder for OwnedFrameDecoder {
 /// Addresses a [`PerAddress`] remembers at most; past that the oldest are forgotten.
 const ADDRESSES_KEPT: usize = 4096;
 
-/// Counts of recent events per address, over a sliding window.
-pub(crate) struct PerAddress {
-    window: Duration,
-    max: usize,
-    seen: Mutex<HashMap<IpAddr, VecDeque<Instant>>>,
+/// What came of [`PerAddress::take`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Taken {
+    /// Whether the event was within the limit.
+    pub(crate) passed: bool,
+    /// The limit.
+    pub(crate) max: usize,
+    /// How many more may come now.
+    pub(crate) left: usize,
+    /// Until one more may come than now.
+    pub(crate) next: Duration,
 }
 
-impl PerAddress {
+/// Counts of recent events per address (or another key), over a sliding window.
+pub(crate) struct PerAddress<K = IpAddr> {
+    window: Duration,
+    max: usize,
+    seen: Mutex<HashMap<K, VecDeque<Instant>>>,
+}
+
+impl<K: Copy + Eq + std::hash::Hash> PerAddress<K> {
     pub(crate) fn new(window: Duration, max: usize) -> Self {
         Self {
             window,
@@ -406,7 +419,7 @@ impl PerAddress {
     }
 
     /// Whether `ip` reached its limit at `now`.
-    pub(crate) fn full(&self, ip: IpAddr, now: Instant) -> bool {
+    pub(crate) fn full(&self, ip: K, now: Instant) -> bool {
         let mut seen = lock(&self.seen);
         let Some(times) = seen.get_mut(&ip) else {
             return false;
@@ -421,7 +434,7 @@ impl PerAddress {
     }
 
     /// Notes an event of `ip` at `now`.
-    pub(crate) fn note(&self, ip: IpAddr, now: Instant) {
+    pub(crate) fn note(&self, ip: K, now: Instant) {
         let mut seen = lock(&self.seen);
         if seen.len() >= ADDRESSES_KEPT && !seen.contains_key(&ip) {
             let window = self.window;
@@ -438,6 +451,23 @@ impl PerAddress {
         times.push_back(now);
         while times.len() > self.max {
             times.pop_front();
+        }
+    }
+
+    /// Notes an event of `ip` at `now` unless it reached its limit; how it stands then.
+    pub(crate) fn take(&self, ip: K, now: Instant) -> Taken {
+        let passed = !self.full(ip, now);
+        if passed {
+            self.note(ip, now);
+        }
+        let seen = lock(&self.seen);
+        let times = seen.get(&ip);
+        let first = times.and_then(|times| times.front()).copied();
+        Taken {
+            passed,
+            max: self.max,
+            left: self.max - times.map_or(0, VecDeque::len),
+            next: (first.unwrap_or(now) + self.window).saturating_duration_since(now),
         }
     }
 }
@@ -1424,6 +1454,22 @@ pub(crate) mod tests {
         assert!(!is_unparsed_body(&body(FieldsError::TooDeep { limit: 4 })));
         assert!(!is_unparsed_body(&Anomaly::ZeroTotal { offset: 0 }));
         assert!(!is_unparsed_body(&Anomaly::Trailing { offset: 0, len: 3 }));
+    }
+
+    #[test]
+    fn a_limit_says_how_it_stands() {
+        let limiter = PerAddress::new(Duration::from_secs(60), 2);
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let taken = |seconds| {
+            let taken = limiter.take(1u8, at(seconds));
+            (taken.passed, taken.left, taken.next.as_secs())
+        };
+        assert_eq!(taken(0), (true, 1, 60));
+        assert_eq!(taken(10), (true, 0, 50));
+        assert_eq!(taken(20), (false, 0, 40));
+        assert_eq!(taken(60), (true, 0, 10));
+        assert!(limiter.take(2, at(60)).passed);
     }
 
     #[test]

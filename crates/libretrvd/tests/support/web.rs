@@ -22,10 +22,25 @@ impl Answer {
 
 /// Posts `body` form-encoded to `path`, as the client's login window does.
 pub async fn post(addr: SocketAddr, path: &str, body: &str) -> Answer {
+    send(addr, "POST", path, &[], body).await
+}
+
+/// Sends `method` for `path` with `headers` and `body` form-encoded.
+pub async fn send(
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> Answer {
+    let headers = headers
+        .iter()
+        .map(|(name, value)| format!("{name}: {value}\r\n"));
     let request = format!(
-        "POST {path} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/x-www-form-urlencoded\r\n\
-         Content-Length: {}\r\n\r\n{body}",
-        body.len()
+        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/x-www-form-urlencoded\r\n\
+         Content-Length: {}\r\n{}\r\n{body}",
+        body.len(),
+        headers.collect::<String>()
     );
     exchange(addr, &request).await
 }

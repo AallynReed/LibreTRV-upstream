@@ -322,6 +322,7 @@ pub struct ServerBuilder {
     keys: FramingKeys,
     version_check: String,
     build_profile: Option<String>,
+    launcher: Option<crate::web::launcher::Details>,
     store: Option<StoreSource>,
     as_addrs: Vec<SocketAddr>,
     /// The login endpoint's listeners (`listen.auth`).
@@ -446,6 +447,7 @@ impl ServerBuilder {
             keys,
             version_check: version_check.into(),
             build_profile: None,
+            launcher: None,
             store: None,
             as_addrs: vec![SocketAddr::from((Ipv4Addr::LOCALHOST, 0))],
             auth_addrs: Vec::new(),
@@ -611,6 +613,8 @@ impl ServerBuilder {
         builder.keep_ready = config.world.keep_ready.into();
         builder.calendar = Arc::new(config.world.calendar());
         builder.map_deflate = config.world.map_deflate;
+        builder.launcher = (build_profile.as_deref())
+            .and_then(|build| crate::web::launcher::Details::of(config, build));
         builder.build_profile = build_profile;
         builder.telemetry = config.telemetry_settings();
         builder = builder.network(&config.network);
@@ -1859,6 +1863,7 @@ impl ServerBuilder {
                 crate::kx::EXCHANGES_PER_MINUTE,
             ),
             auth: self.auth,
+            launcher: self.launcher,
             worlds: manager,
             acl: Acl::new(self.allowed_cidrs.clone()),
             limiter: ConnLimiter::new(self.limits.connections_per_ip),
@@ -2190,6 +2195,8 @@ pub(crate) struct Shared {
     pub(crate) pending: PendingLogins,
     /// Who may log in and how (`auth`, [`crate::identity`]).
     pub(crate) auth: crate::identity::AuthSettings,
+    /// What `/launcher.json` says (`crate::web::launcher`).
+    pub(crate) launcher: Option<crate::web::launcher::Details>,
     /// The sign-up rules in force ([`Shared::sign_up_rules`]).
     sign_up: Mutex<crate::identity::SignUpRules>,
     /// The key exchanges each address ran in the last minute (`crate::kx`).

@@ -1,7 +1,9 @@
-//! trvd's login endpoint and account page (`listen.auth`, `auth.mode: libre`), plain HTTP behind
+//! trvd's login endpoint, account page and HTTP API (`listen.auth`, `auth.mode: libre`), plain HTTP behind
 //! Caddy or `tailscale serve`.
 
+pub(crate) mod api;
 mod form;
+pub(crate) mod launcher;
 mod page;
 
 use std::net::{IpAddr, SocketAddr};
@@ -42,6 +44,7 @@ struct Web {
     failures: PerAddress,
     sign_ups: PerAddress,
     hashing: Semaphore,
+    api: api::Api,
 }
 
 /// Serves `listener` until trvd shuts down.
@@ -50,6 +53,7 @@ pub(crate) fn serve(shared: &Arc<Shared>, listener: TcpListener) {
         failures: PerAddress::new(Duration::from_secs(60), FAILURES_PER_MINUTE),
         sign_ups: PerAddress::new(Duration::from_secs(3600), SIGN_UPS_PER_HOUR),
         hashing: Semaphore::new(HASHING),
+        api: api::Api::default(),
     });
     let connections = Arc::new(Semaphore::new(CONNECTIONS));
     let task_shared = Arc::clone(shared);
@@ -124,9 +128,22 @@ fn client_address(peer: IpAddr, request: &Request, trusted: &[IpNet]) -> IpAddr 
 }
 
 async fn route(shared: &Arc<Shared>, web: &Web, client: IpAddr, request: &Request) -> Response {
+    if let Some(answer) = api::route(shared, &web.api, client, request).await {
+        return answer;
+    }
     let rules = shared.sign_up_rules();
     let form = shared.auth.web_signup.then_some(rules);
     match (request.method, request.path.as_str()) {
+        (Method::Get, "/launcher.json") => for_any_site(launcher::details(shared)),
+        (Method::Post, "/launcher/signin") => {
+            for_any_site(launcher::sign_in(shared, web, client, &Form::parse(&request.body)).await)
+        }
+        (Method::Post, "/launcher/resume") => {
+            for_any_site(launcher::resume(shared, client, &Form::parse(&request.body)).await)
+        }
+        (Method::Post, "/launcher/signout") => {
+            for_any_site(launcher::sign_out(shared, &Form::parse(&request.body)).await)
+        }
         (Method::Get, "/") => page(200, form, &Notice::None),
         (Method::Post, "/auth/v1_2") => {
             login(shared, web, client, &Form::parse(&request.body)).await
@@ -142,6 +159,11 @@ async fn route(shared: &Arc<Shared>, web: &Web, client: IpAddr, request: &Reques
         }
         _ => Response::text(404, "not found"),
     }
+}
+
+/// `answer`, which a page of any site may read: no cookie signs anyone in here.
+fn for_any_site(answer: Response) -> Response {
+    answer.with_header("Access-Control-Allow-Origin", "*")
 }
 
 /// The answer to a refused login: the same for every reason.
@@ -290,6 +312,20 @@ async fn issue(
     login: &Login,
     resets: Option<String>,
 ) -> Response {
+    match make_ticket(shared, key, client, login, resets).await {
+        Some(ticket) => ticket_answer(&ticket),
+        None => Response::text(503, "the server failed"),
+    }
+}
+
+/// The ticket that [`issue`] answers with.
+async fn make_ticket(
+    shared: &Arc<Shared>,
+    key: &Arc<Zeroizing<Vec<u8>>>,
+    client: IpAddr,
+    login: &Login,
+    resets: Option<String>,
+) -> Option<libretrv_codec::LocalTicket> {
     let when = (time::OffsetDateTime::now_utc(), shared.auth.ticket_lifetime);
     let bound = shared.auth.bind_address.then_some(client);
     let (key, login) = (Arc::clone(key), login.clone());
@@ -304,9 +340,9 @@ async fn issue(
     match issued {
         Ok(Ok(ticket)) => {
             info!(account = %account, "login endpoint: ticket issued");
-            ticket_answer(&ticket)
+            Some(ticket)
         }
-        _ => Response::text(503, "the server failed"),
+        _ => None,
     }
 }
 

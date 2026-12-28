@@ -40,6 +40,12 @@ impl Form {
     }
 }
 
+/// A part of a path, percent-decoded; `None` when it is not UTF-8.
+pub(super) fn percent_decoded(part: &str) -> Option<String> {
+    let decoded = decode(part.replace('+', "%2B").as_bytes());
+    String::from_utf8(decoded.to_vec()).ok()
+}
+
 /// Percent-decodes `raw` with `+` as a space; a `%` not followed by two hex digits stays.
 fn decode(raw: &[u8]) -> Zeroizing<Vec<u8>> {
     let mut out = Zeroizing::new(Vec::with_capacity(raw.len()));

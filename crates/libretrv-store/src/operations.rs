@@ -37,8 +37,8 @@ const SECRET_COLUMNS: [&str; 1] = ["password_hash"];
 /// The column of a setup code's account, a credential of that account alone: an erasure deletes
 /// the code rather than empty it (its kind needs the account).
 const SETUP_CODE_ACCOUNT: (&str, &str) = ("auth_codes", "account_id");
-/// The tables never exported: login tickets and codes, which are credentials.
-const SECRET_TABLES: [&str; 2] = ["auth_tickets", "auth_codes"];
+/// The tables never exported: login tickets, kept sign-ins and codes, which are credentials.
+const SECRET_TABLES: [&str; 3] = ["auth_tickets", "kept_sign_ins", "auth_codes"];
 /// A blob longer than this is exported as its length and SHA-256 (a cornerstone's voxels).
 const BLOB_INLINE: usize = 1024;
 
@@ -254,7 +254,8 @@ impl Store {
         let report = wipe(&tx, &account_columns(&tx)?, account)?;
         tx.execute(
             "UPDATE accounts SET glyph_account_id = 'erased:' || id, display_name = NULL,
-                 allowed = 0, last_login = NULL, rename_due = 0 WHERE id = ?1",
+                 allowed = 0, last_login = NULL, rename_due = 0,
+                 public_profile = 0, off_boards = 0 WHERE id = ?1",
             [account],
         )?;
         let note = format!(
