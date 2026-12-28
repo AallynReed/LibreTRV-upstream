@@ -1353,6 +1353,8 @@ pub(crate) struct WorldHost {
     /// The hub entry: how the players see each other and each other's class switches
     /// ([`WorldHost::arrival`], [`WorldHost::class_change`]).
     entry: Arc<HubEntry>,
+    /// Its service entities by the components they hold ([`WorldHost::service_holding`]).
+    services: HashMap<u64, u64>,
     /// The mob catalog that builds the births of mobs for `!spawn` from the install's prefabs
     /// ([`WorldHost::set_mobs`]); `None` on content without them.
     mobs: Option<Arc<MobCatalog>>,
@@ -1454,15 +1456,13 @@ pub(crate) struct WorldHost {
     /// The live events, which each entry shows at their time and which a craft is checked against
     /// ([`WorldHost::set_live_events`]); `None` without the entry's events, when no event is on.
     live_events: Option<Arc<EventSchedule>>,
-    /// The event calendar, what it has on today ([`WorldHost::follow_calendar`]), the invasion
-    /// service of the hub entry (which warns of each invader), and the worlds, with their seeds,
-    /// whose invasion is decided (`calendar`).
+    /// The event calendar, what it has on today ([`WorldHost::follow_calendar`]) and the worlds,
+    /// with their seeds, whose invasion is decided (`calendar`).
     calendar: Arc<Calendar>,
     today: content::Today,
     /// The wall time when the host first followed the calendar, in Unix ms. Cleanup lists dated
     /// before it are not run (`calendar`).
     calendar_since: Option<i64>,
-    invasion_service: Option<u64>,
     invasions_decided: HashSet<(WorldId, Option<i64>)>,
     /// The worlds no invasion comes to while a load test runs in them ([`WorldHost::hold_invasions`]).
     invasions_held: HashSet<WorldId>,
@@ -1864,7 +1864,7 @@ impl WorldHost {
             .check(&world_content.classes)
             .map_err(|error| WorldError::InvalidConfig(error.to_string()))?;
         let calendar = Arc::clone(&adventure.calendar);
-        let invasion_service = entry.service_holding(protocol::INVASION_COMPONENT);
+        let services = entry.services_by_component();
         let mut flat = FlatWorlds::new(&world_content.blocks)?;
         flat.hub.config.interest_radius = interest_radius;
         flat.adventure.config.interest_radius = interest_radius;
@@ -2100,7 +2100,7 @@ impl WorldHost {
             calendar,
             today: content::Today::default(),
             calendar_since: None,
-            invasion_service,
+            services,
             invasions_decided: HashSet::new(),
             invasions_held: HashSet::new(),
             chaos_forge_event: false,
