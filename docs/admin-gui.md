@@ -30,6 +30,7 @@ One tab per area; each card is one admin method, and every call's JSON result go
 | Telemetry | The report over 1 hour to 30 days, and its export. It holds no player, account, address or health |
 | Accounts | List, allow, deny, pending sign-ups, privilege, all collections, profile reset, snapshots and restore, export, delete, import state |
 | Sign-up | The sign-up switch, invites, redeem codes, setup and password-reset codes, live tickets |
+| API | The [HTTP API](api.md) and its parts, and the apps that may ask players for their data |
 | Moderation | Bans, mutes, kicks, trade blocks, renames, notes, a player's record, spam reports, address bans |
 | Players | Who is online and where, `!` commands, XP and levels, progression, mastery, wallet, claims, badges, titles, adventures, leaderboards, clubs, gardens, trades and the market |
 | Items | Item search, granting items, gear and gems, inventories, restat |
