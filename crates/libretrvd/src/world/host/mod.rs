@@ -5643,6 +5643,7 @@ impl WorldHost {
                 tick_ns: nanos(tick_time),
                 columns_kept: memo.kept,
                 columns_made: memo.made,
+                columns_again: memo.again,
                 made_ns: nanos(memo.made_time),
                 columns_warmed: memo.warmed,
                 traffic: self.traffic.get(&world.id).cloned().unwrap_or_default(),
