@@ -466,11 +466,12 @@ network:
 auth:
   # libre, the default: trvd is the identity provider. Players start TRV from the launch kit and
   # log in in the game's own login window. A new player signs up there at its first login (a new
-  # login name and password, then its code in the box that opens). Only tickets trvd signed log
-  # in. `trvd auth init` writes the signing key first.
+  # login name and password, then its code in the box that opens), or on trvd's web page
+  # (web_signup). Only tickets trvd signed log in. `trvd auth init` writes the signing key first.
   mode: libre
   # invite: a sign-up needs a code an admin made (`trvctl invite create --uses N --days D`). open:
-  # anyone may sign up, no code. off: nobody signs up, though a setup code still sets an existing
+  # anyone may sign up, no code; with web_signup on, on trvd's web page alone and no longer in the
+  # login window. off: nobody signs up, though a setup code still sets an existing
   # account's login. `trvctl auth signup open|invite|off` (or the admin page) switches it while
   # trvd runs, and that switch is kept over this key until it is switched back.
   signup: invite
@@ -482,8 +483,8 @@ auth:
   # sign-up, its name) before it lapses and its login name is free again (1 to 1440). A wait in the
   # login queue (limits.max_players) does not count.
   signup_window: 15
-  # true: trvd's web page (listen.auth) offers its sign-up form too. The page's password change
-  # is always there.
+  # true: trvd's web page (listen.auth) takes sign-ups too, at /join, by the mode in force. The
+  # rest of the page is always there: a player signs in and manages its own account.
   web_signup: false
   # How long a ticket logs in after the login window got it, in hours (1 to 168). The client keeps
   # its ticket for the session, and a world change re-uses it.
@@ -505,3 +506,22 @@ auth:
   # passive listener cannot read the session. Off refuses a client whose kit has server.pem,
   # require one whose kit lacks it: hand out a new kit after a change.
   key_exchange: require
+
+# What the LibreTRV launcher (https://github.com/RickSteadX/LibreTRV-Launcher) learns at
+# auth.public_url/launcher.json: the addresses above, the notice and the banner set in the admin page,
+# and these. A player signs in there, and the launcher starts the game signed in.
+launcher:
+  # The server's name, in the launcher's title.
+  name: LibreTRV
+  # The host of the game's files (docs/server.md of the launcher), without a trailing /. Absent, the
+  # launcher takes a folder that has them.
+  # files: https://files.example.org
+
+# The HTTP API at auth.public_url/api: the server's status, leaderboards, clubs, prices and events for
+# anyone, and a player's own data for apps the player allowed (docs/api.md). `trvctl api on` and `off`
+# switch it over this.
+api:
+  enabled: false
+  # Parts that stay off while it is on: status, boards, players, market, club_list, winners, events, or
+  # a player's own profile, inventory, currencies, playtime, claims, collections, stats or clubs.
+  off: []

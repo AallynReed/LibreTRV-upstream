@@ -356,6 +356,8 @@ function telemetryCard(title, section, note, fields, draw) {
 
 // ----- tabs --------------------------------------------------------------------------------
 
+const words = (text) => (text || '').split(',').map((s) => s.trim()).filter((s) => s);
+
 const TABS = {
   Server: () => [
     card({ title: 'Status', method: 'status', after: (reply, holder) => {
@@ -386,10 +388,19 @@ const TABS = {
         table(r.players, [['Account', (p) => `#${p.account.id} ${p.account.label || ''}`], ['World', (p) => p.world], ['In B', (p) => p.bytes.inbound], ['Out B', (p) => p.bytes.outbound], ['Out B/s', (p) => p.rate.outbound], ['RTT ms', rtt], ['Resent %', resent]])));
     }, wide: true }),
     card({ title: 'Server state', method: 'server.state', note: 'The maintenance lock, the message of the day, a shutdown counting down and the open spam reports. It only reads.' }),
+    card({ title: 'Find a name', method: 'name.search', wide: true, fields: [
+      { name: 'kind', type: 'select', options: ['star', 'adventure', 'story_step', 'counter', 'badge', 'title', 'gift', 'product', 'entitlement', 'dungeon', 'costume', 'command', 'collectable', 'gem_ability', 'pvp_map'] },
+      { name: 'query', optional: true }, { name: 'within', optional: true, help: 'a star\'s system or a collectable\'s kind' }],
+      note: 'What other cards take by id, found by its name in the game.' }),
     card({ title: 'Announce', method: 'server.say', fields: [{ name: 'text', label: 'line' }, world({ optional: true })],
       note: 'A system line in every player\'s chat, or in one world\'s.' }),
     card({ title: 'Message of the day', method: 'server.motd', fields: [{ name: 'text', label: 'line', optional: true, help: 'empty: cleared' }],
       note: 'The line every player reads in chat at login.' }),
+    card({ title: 'Web page notice', method: 'server.notice', fields: [{ name: 'text', optional: true, help: 'empty: cleared' }],
+      note: 'What the account page says on its sign-in and sign-up pages, and the launcher above its Play button.' }),
+    card({ title: 'Launcher banner', method: 'server.banner', fields: [{ name: 'picture', optional: true, placeholder: 'its address', help: 'empty: cleared' },
+      { name: 'link', optional: true, placeholder: 'the page it opens' }],
+      note: 'The address of the picture in the launcher, and of the page it opens.' }),
     card({ title: 'Maintenance lock', method: 'server.lock', fields: [{ name: 'on', label: 'locked', type: 'bool' }],
       note: 'Locked, only staff (privilege 400 or more) and admin.chat_accounts log in; everyone else reads "The servers are temporarily locked". Kept over a restart; players online stay.' }),
     card({ title: 'Shutdown', method: 'server.shutdown', fields: [{ name: 'seconds', type: 'int', optional: true, value: 300 },
@@ -497,6 +508,34 @@ const TABS = {
     card({ title: 'Issue a ticket', method: 'auth.ticket', fields: [account()],
       note: 'auth.mode libre: a ticket trvd signs for the account, bound to no address, for a test client\'s -T file. It logs in as the account until it expires: keep it like a password.' }),
     card({ title: 'Revoke tickets', method: 'auth.revoke', fields: [account()], confirm: 'Revoke every ticket of this account and end its session? It logs in again with its password.' }),
+  ],
+
+  'API': () => [
+    card({ title: 'Status', method: 'api.status', wide: true, after: (reply, holder) => {
+      if (!reply.ok) return;
+      show(holder, table(reply.result.apps, [['Id', (r) => r.id], ['Name', (r) => r.name], ['Client id', (r) => r.client_id], ['Scopes', (r) => r.scopes.join(', ')], ['Players', (r) => r.players], ['On', (r) => r.on]]));
+    }, note: 'Whether the HTTP API answers, its parts and the apps. docs/api.md explains it.' }),
+    card({ title: 'Switch', method: 'api.set', fields: [{ name: 'on', type: 'bool', value: true },
+      { name: 'parts', optional: true, placeholder: 'inventory, boards', help: 'empty: the whole API' }],
+      build: (v) => ({ ...v, parts: words(v.parts) }),
+      note: 'Kept over trvd.yaml\'s api.enabled and api.off.' }),
+    card({ title: 'Register an app', method: 'api.app_add', fields: [{ name: 'name' },
+      { name: 'about', placeholder: 'what it does, for the player' },
+      { name: 'homepage', optional: true, placeholder: 'its address' },
+      { name: 'redirects', placeholder: 'app.example.org/callback', help: 'whole addresses, with commas between' },
+      { name: 'scopes', placeholder: 'profile, collections' },
+      { name: 'public', label: 'keeps no secret', type: 'bool' }],
+      build: (v) => ({ ...v, redirects: words(v.redirects), scopes: words(v.scopes) }),
+      note: 'It may ask players for these scopes. Its secret is shown this once.' }),
+    card({ title: 'Switch an app', method: 'api.app_switch', fields: [{ name: 'id', type: 'int' }, { name: 'on', type: 'bool' }],
+      note: 'Off, its tokens end and it can ask nobody.' }),
+    card({ title: 'Limit an app', method: 'api.app_limit', fields: [{ name: 'id', type: 'int' },
+      { name: 'per_minute', label: 'requests a minute', type: 'int', optional: true, help: 'empty: the usual 120' }],
+      note: 'For each player who allowed it.' }),
+    card({ title: 'Another secret', method: 'api.app_secret', fields: [{ name: 'id', type: 'int' }],
+      confirm: 'Give this app another secret? The one it has stops working, and its tokens end.' }),
+    card({ title: 'Remove an app', method: 'api.app_remove', fields: [{ name: 'id', type: 'int' }],
+      confirm: 'Remove this app and all that players allowed it?' }),
   ],
 
   Moderation: () => [

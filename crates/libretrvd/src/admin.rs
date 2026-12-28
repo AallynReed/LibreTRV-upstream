@@ -44,9 +44,11 @@ use crate::world::host::{
 use crate::world::puppets::{PuppetError, PuppetSpec};
 use crate::world_threads::SEAT_WAIT;
 
+mod api;
 mod auth;
 mod grants;
 mod moderation;
+mod names;
 mod operations;
 mod renames;
 
@@ -117,7 +119,7 @@ impl Backend {
         }
     }
 
-    async fn store<T, F>(&self, job: F) -> Result<T, AdminError>
+    pub(crate) async fn store<T, F>(&self, job: F) -> Result<T, AdminError>
     where
         F: FnOnce(&mut Store) -> Result<T, JobError> + Send + 'static,
         T: Send + 'static,
@@ -144,7 +146,7 @@ impl Backend {
 
     /// Runs `job` on the store thread's host: for what needs the worlds' content alone
     /// (`crate::world_threads`).
-    async fn world<T, F>(&self, job: F) -> Result<T, AdminError>
+    pub(crate) async fn world<T, F>(&self, job: F) -> Result<T, AdminError>
     where
         F: FnOnce(&mut Store, &mut WorldHost) -> Result<T, JobError> + Send + 'static,
         T: Send + 'static,
@@ -328,7 +330,7 @@ impl Backend {
     /// Runs `job` about account `id`. While its player is in a world it runs on that world's
     /// thread. Else it runs on the store thread's host with the account's seat taken, so that
     /// no join of it reads what the job writes before it is written (`crate::world_threads`).
-    async fn for_account<T, F>(&self, id: AccountId, job: F) -> Result<T, AdminError>
+    pub(crate) async fn for_account<T, F>(&self, id: AccountId, job: F) -> Result<T, AdminError>
     where
         F: FnOnce(&mut Store, &mut WorldHost) -> Result<T, JobError> + Send + 'static,
         T: Send + 'static,
@@ -559,7 +561,7 @@ fn container_kind(name: ContainerName) -> ContainerKind {
 }
 
 /// The admin's name of a container; `None` for the ability bar, which the builder fills.
-fn container_name(kind: ContainerKind) -> Option<ContainerName> {
+pub(crate) fn container_name(kind: ContainerKind) -> Option<ContainerName> {
     ContainerName::ALL
         .into_iter()
         .find(|name| container_kind(*name) == kind)
@@ -592,7 +594,7 @@ fn changed_report(account: &Account, change: &HeldChange) -> InventoryReport {
 }
 
 /// What a store job of an admin request can fail with.
-enum JobError {
+pub(crate) enum JobError {
     Store(StoreError),
     /// libretrv-world refused or failed.
     World(WorldError),
@@ -936,7 +938,7 @@ fn import_state(state: ImportState) -> libretrv_admin::ImportState {
 }
 
 /// The store's counter rows `metrics`, by name (`tally::row_name`).
-fn metrics_named(metrics: Vec<(i64, i64)>) -> BTreeMap<String, i64> {
+pub(crate) fn metrics_named(metrics: Vec<(i64, i64)>) -> BTreeMap<String, i64> {
     let named = metrics
         .into_iter()
         .map(|(metric, value)| (row_name(metric), value));
@@ -1580,7 +1582,7 @@ impl Backend {
                 }
                 to_result(&summary(&account))
             }
-            Request::AuthTicket(params) => self.auth_ticket(params).await,
+            Request::AuthTicket(params) => self.auth_ticket(actor, params).await,
             Request::AuthRevoke(params) => self.auth_revoke(actor, params).await,
             Request::AccountBan(params) => {
                 let (account, reason) = (params.account, params.reason);
@@ -1640,6 +1642,8 @@ impl Backend {
             Request::ReportsResolve(params) => self.resolve(actor, params).await,
             Request::ServerSay(params) => self.say(actor, params).await,
             Request::ServerMotd(params) => self.motd(actor, params).await,
+            Request::ServerNotice(params) => self.notice(actor, params).await,
+            Request::ServerBanner(params) => self.banner(actor, params).await,
             Request::ServerLock(params) => self.lock(actor, params).await,
             Request::ServerShutdown(params) => self.shutdown(actor, params).await,
             Request::ServerState => to_result(&self.server_state().await?),
@@ -1648,6 +1652,13 @@ impl Backend {
             Request::AccountReclaimNames(params) => self.reclaim_names(actor, params).await,
             Request::AuthStatus => self.auth_status().await,
             Request::AuthSignup(params) => self.auth_signup(actor, params).await,
+            Request::ApiStatus => self.api_status().await,
+            Request::ApiSet(params) => self.api_set(actor, params).await,
+            Request::ApiAppAdd(params) => self.api_app_add(actor, params).await,
+            Request::ApiAppSwitch(params) => self.api_app_switch(actor, params).await,
+            Request::ApiAppLimit(params) => self.api_app_limit(actor, params).await,
+            Request::ApiAppSecret(params) => self.api_app_secret(actor, params).await,
+            Request::ApiAppRemove(params) => self.api_app_remove(actor, params).await,
             Request::AuthSessions(params) => self.auth_sessions(params).await,
             Request::InviteCreate(params) => self.invite_create(actor, params).await,
             Request::InviteList => self.invite_list().await,
@@ -2522,6 +2533,9 @@ impl Backend {
                         }
                     })?;
                 info!(%actor, mode, world = %report.world, "a PvP match opened by an admin");
+                let note = format!("mode:{mode} map:{} kills:{}", report.map, report.kills);
+                self.audit_target(actor, "pvp.open", format!("world:{}", report.world.0), note)
+                    .await;
                 to_result(&report)
             }
             Request::PvpShow => to_result(&crate::travel::pvp_reports(&self.shared).await),
@@ -2625,6 +2639,7 @@ impl Backend {
                     ItemSearchKind::Gem => ItemKind::Gem,
                     ItemSearchKind::Equipment => ItemKind::Equipment,
                     ItemSearchKind::Holdable => ItemKind::Holdable,
+                    ItemSearchKind::Placeable => ItemKind::Placeable,
                 };
                 let limit = usize::try_from(params.limit.unwrap_or(ITEM_SEARCH_LIMIT))
                     .unwrap_or(usize::MAX);
@@ -2660,6 +2675,7 @@ impl Backend {
                     total: u32::try_from(found.total).unwrap_or(u32::MAX),
                 })
             }
+            Request::NameSearch(params) => self.name_search(params).await,
             Request::AuditTail(params) => {
                 let n = usize::try_from(params.n).unwrap_or(usize::MAX);
                 let prefix = params.action_prefix;
@@ -3112,7 +3128,12 @@ impl Backend {
     /// Writes the audit row of a change to account `id`'s world, logging a failure (as
     /// `world.tp` does).
     async fn audit_account(&self, actor: Actor, action: &'static str, id: AccountId, note: String) {
-        let target = format!("account:{}", id.0);
+        self.audit_target(actor, action, format!("account:{}", id.0), note)
+            .await;
+    }
+
+    /// [`Backend::audit_account`] on any `target`.
+    async fn audit_target(&self, actor: Actor, action: &'static str, target: String, note: String) {
         let written = self
             .store(move |store| Ok(audit(store, actor, action, &target, &note)?))
             .await;

@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ipnet::IpNet;
+use libretrv_admin::ApiPart;
 use libretrv_codec::RawMessage;
 use libretrv_store::{
     AccountId, AddressBanRow, MuteChannel, SanctionKind, Store, StoreError, backup,
@@ -88,6 +89,18 @@ struct Countdown {
     cancel: CancellationToken,
 }
 
+/// The site settings (`SiteSetting`).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Site {
+    pub(crate) notice: Option<String>,
+    pub(crate) banner: Option<String>,
+    pub(crate) banner_link: Option<String>,
+    /// The admin's switch of the HTTP API, over trvd.yaml's `api.enabled`.
+    pub(crate) api: Option<bool>,
+    /// The parts of it an admin left off, over trvd.yaml's `api.off`.
+    pub(crate) api_off: Option<Vec<ApiPart>>,
+}
+
 /// What trvd keeps of moderation in memory: the switches (read from the store at the start),
 /// the countdown, and the stop it ends in.
 pub(crate) struct Moderation {
@@ -96,6 +109,8 @@ pub(crate) struct Moderation {
     /// A countdown's lock, from its last minute on; in memory only.
     closing: AtomicBool,
     motd: Mutex<Option<String>>,
+    /// What the account site and the launcher show (`crate::web`).
+    site: Mutex<Site>,
     countdown: Mutex<Option<Countdown>>,
     /// Cancelled when a countdown comes due: `RunningServer::run_until` stops then.
     pub(crate) stop: CancellationToken,
@@ -117,6 +132,7 @@ impl Moderation {
         db_path: Option<PathBuf>,
         locked: bool,
         motd: Option<String>,
+        site: Site,
         address_days: u32,
     ) -> Self {
         Self {
@@ -125,6 +141,7 @@ impl Moderation {
             locked: AtomicBool::new(locked),
             closing: AtomicBool::new(false),
             motd: Mutex::new(motd),
+            site: Mutex::new(site),
             countdown: Mutex::new(None),
             stop: CancellationToken::new(),
             restart: Arc::new(AtomicBool::new(false)),
@@ -177,6 +194,14 @@ impl Moderation {
 
     pub(crate) fn set_motd(&self, motd: Option<String>) {
         *lock(&self.motd) = motd;
+    }
+
+    pub(crate) fn site(&self) -> Site {
+        lock(&self.site).clone()
+    }
+
+    pub(crate) fn set_site(&self, change: impl FnOnce(&mut Site)) {
+        change(&mut lock(&self.site));
     }
 
     /// The countdown's end and whether it is a restart, when one runs.

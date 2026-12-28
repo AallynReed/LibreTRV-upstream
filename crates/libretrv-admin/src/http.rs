@@ -2,6 +2,7 @@
 //! connection, a head of at most [`MAX_HEAD_BYTES`], a body only by `Content-Length` and of at
 //! most [`MAX_BODY_BYTES`], and an answer that closes the connection.
 
+use std::borrow::Cow;
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -20,8 +21,9 @@ pub const READ_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Headers that must not appear twice: the ones the access checks and the body read rely on
 /// (trv-admin-gui's token header among them).
-const SINGLE_HEADERS: [&str; 7] = [
+const SINGLE_HEADERS: [&str; 8] = [
     "host",
+    "authorization",
     "content-length",
     "cookie",
     "origin",
@@ -37,6 +39,8 @@ pub enum Method {
     Get,
     /// `POST`.
     Post,
+    /// `OPTIONS`, a browser's question before another site's request.
+    Options,
 }
 
 /// One parsed request.
@@ -44,6 +48,8 @@ pub enum Method {
 pub struct Request {
     /// The method.
     pub method: Method,
+    /// Whether it was `HEAD`: a `GET` whose answer goes without its body.
+    pub head_only: bool,
     /// The path, without the query.
     pub path: String,
     /// The query, without the `?`, if any.
@@ -55,6 +61,12 @@ pub struct Request {
 }
 
 impl Request {
+    /// The values of every header `name` (lower case).
+    pub fn headers<'r>(&'r self, name: &'r str) -> impl Iterator<Item = &'r str> {
+        let same = self.headers.iter().filter(move |(key, _)| key == name);
+        same.map(|(_, value)| value.as_str())
+    }
+
     /// The value of header `name` (lower case).
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers
@@ -181,9 +193,11 @@ pub fn parse_head(head: &[u8]) -> Result<Request, ParseError> {
     else {
         return Err(ParseError::Malformed("request line"));
     };
+    let head_only = method == "HEAD";
     let method = match method {
-        "GET" => Method::Get,
+        "GET" | "HEAD" => Method::Get,
         "POST" => Method::Post,
+        "OPTIONS" => Method::Options,
         _ => return Err(ParseError::Unsupported("method")),
     };
     if version != "HTTP/1.1" && version != "HTTP/1.0" {
@@ -220,11 +234,24 @@ pub fn parse_head(head: &[u8]) -> Result<Request, ParseError> {
     }
     Ok(Request {
         method,
+        head_only,
         path,
         query,
         headers,
         body: Vec::new(),
     })
+}
+
+/// How long an answer may be kept.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Cache {
+    /// Not at all.
+    #[default]
+    Never,
+    /// By anyone, for a minute.
+    Minute,
+    /// By anyone, for a day.
+    Day,
 }
 
 /// One answer.
@@ -239,7 +266,11 @@ pub struct Response {
     /// The body.
     pub body: Vec<u8>,
     /// Its `Content-Security-Policy` ([`CONTENT_SECURITY_POLICY`] unless set).
-    pub policy: &'static str,
+    pub policy: Cow<'static, str>,
+    /// Its `Referrer-Policy` (`no-referrer` unless set).
+    pub referrer: &'static str,
+    /// Its `Cache-Control`.
+    pub cache: Cache,
 }
 
 /// The policy every page of this server runs under: nothing from elsewhere, no frames, no forms
@@ -256,14 +287,30 @@ impl Response {
             content_type,
             headers: Vec::new(),
             body: body.into(),
-            policy: CONTENT_SECURITY_POLICY,
+            policy: Cow::Borrowed(CONTENT_SECURITY_POLICY),
+            referrer: "no-referrer",
+            cache: Cache::Never,
         }
     }
 
     /// The answer under another content security policy.
     #[must_use]
-    pub fn with_policy(mut self, policy: &'static str) -> Self {
-        self.policy = policy;
+    pub fn with_policy(mut self, policy: impl Into<Cow<'static, str>>) -> Self {
+        self.policy = policy.into();
+        self
+    }
+
+    /// The answer under another cache rule.
+    #[must_use]
+    pub fn with_cache(mut self, cache: Cache) -> Self {
+        self.cache = cache;
+        self
+    }
+
+    /// The answer under another referrer policy.
+    #[must_use]
+    pub fn with_referrer(mut self, referrer: &'static str) -> Self {
+        self.referrer = referrer;
         self
     }
 
@@ -284,20 +331,41 @@ impl Response {
         self
     }
 
-    /// The answer as bytes, with the headers every answer carries: no caching, no sniffing, no
-    /// referrer, no framing, the content security policy and the connection's close.
-    pub fn to_bytes(&self) -> Vec<u8> {
+    /// The answer as bytes, without the body when `head_only`.
+    pub fn to_bytes(&self, head_only: bool) -> Vec<u8> {
+        let mut bytes = self.head(self.body.len() as u64);
+        if !head_only {
+            bytes.extend_from_slice(&self.body);
+        }
+        bytes
+    }
+
+    /// The head of an answer whose body has `length` bytes, with the headers every answer carries:
+    /// its caching, no sniffing, no referrer, no framing, the content security policy and the
+    /// connection's close. Without a length the body ends with the connection.
+    pub fn head(&self, length: impl Into<Option<u64>>) -> Vec<u8> {
         let mut head = format!(
-            "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\n\
-             Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\
-             Referrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\n\
+            "HTTP/1.1 {} {}\r\nContent-Type: {}\r\n\
+             Cache-Control: {}\r\nX-Content-Type-Options: nosniff\r\n\
+             Referrer-Policy: {}\r\nX-Frame-Options: DENY\r\n\
              Content-Security-Policy: {}\r\nConnection: close\r\n",
             self.status,
             reason(self.status),
             self.content_type,
-            self.body.len(),
+            match self.cache {
+                Cache::Never => "no-store",
+                Cache::Minute => "public, max-age=60",
+                Cache::Day => "public, max-age=86400",
+            },
+            self.referrer,
             self.policy,
         );
+        // These two have no body, and so no length.
+        if let Some(length) = length.into()
+            && !matches!(self.status, 204 | 304)
+        {
+            head.push_str(&format!("Content-Length: {length}\r\n"));
+        }
         for (name, value) in &self.headers {
             head.push_str(name);
             head.push_str(": ");
@@ -305,22 +373,23 @@ impl Response {
             head.push_str("\r\n");
         }
         head.push_str("\r\n");
-        let mut bytes = head.into_bytes();
-        bytes.extend_from_slice(&self.body);
-        bytes
+        head.into_bytes()
     }
 }
 
 fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",
+        204 => "No Content",
         303 => "See Other",
+        304 => "Not Modified",
         400 => "Bad Request",
         401 => "Unauthorized",
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
         408 => "Request Timeout",
+        409 => "Conflict",
         413 => "Content Too Large",
         415 => "Unsupported Media Type",
         429 => "Too Many Requests",
@@ -408,7 +477,7 @@ mod tests {
 
     #[test]
     fn responses_carry_policy_and_close() {
-        let bytes = Response::text(404, "no").to_bytes();
+        let bytes = Response::text(404, "no").to_bytes(false);
         let text = String::from_utf8(bytes).unwrap();
         assert!(text.starts_with("HTTP/1.1 404 Not Found\r\n"));
         for header in [

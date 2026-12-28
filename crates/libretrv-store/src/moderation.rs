@@ -242,6 +242,75 @@ impl AddressBanRow {
 /// The longest network text an address ban keeps: an IPv6 address with its prefix.
 const NETWORK_MAX: usize = 49;
 
+/// The longest [`SiteSetting::Notice`].
+pub const NOTICE_MAX: usize = 500;
+
+/// Most lines of a [`SiteSetting::Notice`].
+pub const NOTICE_LINES_MAX: usize = 6;
+
+/// A setting of the account site an admin sets at run time, kept over a restart. Its table takes
+/// any name: these are the ones there are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SiteSetting {
+    /// The notice on the sign-in and sign-up pages.
+    Notice,
+    /// The address of the launcher's banner picture.
+    Banner,
+    /// The page that the launcher's banner opens.
+    BannerLink,
+    /// Whether the HTTP API answers, `"1"` or `"0"`, over trvd.yaml's `api.enabled`.
+    Api,
+    /// The names of the HTTP API's parts that are off, or `none`, over trvd.yaml's `api.off`.
+    ApiOff,
+}
+
+/// The longest [`SiteSetting::Banner`] and [`SiteSetting::BannerLink`].
+pub const ADDRESS_MAX: usize = 300;
+
+/// The longest value of the API's settings.
+const API_VALUE_MAX: usize = 2000;
+
+impl SiteSetting {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Notice => "notice",
+            Self::Banner => "banner",
+            Self::BannerLink => "banner_link",
+            Self::Api => "api",
+            Self::ApiOff => "api_off",
+        }
+    }
+
+    fn action(self) -> &'static str {
+        match self {
+            Self::Notice => "server.notice",
+            Self::Banner | Self::BannerLink => "server.banner",
+            Self::Api | Self::ApiOff => "api.set",
+        }
+    }
+
+    fn check(self, value: &str) -> Result<()> {
+        match self {
+            Self::Notice => {
+                if value.split('\n').count() > NOTICE_LINES_MAX {
+                    return Err(StoreError::InvalidInput(format!(
+                        "a notice must be at most {NOTICE_LINES_MAX} lines"
+                    )));
+                }
+                check_text("a notice", &value.replace('\n', " "), NOTICE_MAX)
+            }
+            Self::Banner | Self::BannerLink => {
+                if !value.starts_with("https://") {
+                    let why = "a banner's address must start with https://";
+                    return Err(StoreError::InvalidInput(why.to_owned()));
+                }
+                check_text("a banner's address", value, ADDRESS_MAX)
+            }
+            Self::Api | Self::ApiOff => check_text("a site setting", value, API_VALUE_MAX),
+        }
+    }
+}
+
 /// A switch an admin sets at run time, kept over a restart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ServerSetting {
@@ -268,7 +337,7 @@ impl ServerSetting {
 }
 
 /// Checks a free text of at most `max` characters: not blank, no control characters.
-fn check_text(what: &str, text: &str, max: usize) -> Result<()> {
+pub(crate) fn check_text(what: &str, text: &str, max: usize) -> Result<()> {
     if text.trim().is_empty() || text.chars().count() > max || text.chars().any(char::is_control) {
         return Err(StoreError::InvalidInput(format!(
             "{what} must be 1 to {max} characters, not blank, without control characters"
@@ -835,11 +904,89 @@ impl Moderation<'_> {
         tx.commit()?;
         Ok(())
     }
+
+    /// A setting of the account site; `None` when it was never set or was cleared.
+    pub fn site_setting(&mut self, setting: SiteSetting) -> Result<Option<String>> {
+        let value = self
+            .store
+            .conn
+            .query_row(
+                "SELECT value FROM site_settings WHERE name = ?1",
+                [setting.name()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(value)
+    }
+
+    /// Sets each of `settings` to its value, or clears it with `None`, all at once; audited once,
+    /// as the first one's action (the note says set or cleared, never the text).
+    pub fn set_site_settings(
+        &mut self,
+        actor: Actor,
+        settings: &[(SiteSetting, Option<&str>)],
+    ) -> Result<()> {
+        for (setting, value) in settings {
+            value.map_or(Ok(()), |value| setting.check(value))?;
+        }
+        let tx = self.store.conn.transaction()?;
+        for (setting, value) in settings {
+            match value {
+                Some(value) => tx.execute(
+                    "INSERT INTO site_settings (name, value, set_at) VALUES (?1, ?2, ?3)
+                     ON CONFLICT (name) DO UPDATE SET value = ?2, set_at = ?3",
+                    params![setting.name(), value, Ts(ts::now())],
+                )?,
+                None => tx.execute(
+                    "DELETE FROM site_settings WHERE name = ?1",
+                    [setting.name()],
+                )?,
+            };
+        }
+        if let Some((setting, value)) = settings.first() {
+            let note = if value.is_some() { "set" } else { "cleared" };
+            audit::note(&tx, actor, setting.action(), "server", note)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn site_notice_is_checked_and_audited() {
+        let mut store = Store::open_in_memory().unwrap();
+        let admin = Actor::Admin { uid: 1, pid: 1 };
+        let mut set = |value: Option<&str>| {
+            let mut moderation = store.moderation();
+            moderation.set_site_settings(admin, &[(SiteSetting::Notice, value)])
+        };
+        let most = ["zq"; NOTICE_LINES_MAX].join("\n");
+        set(Some(&most)).unwrap();
+        set(Some(&"z".repeat(NOTICE_MAX))).unwrap();
+        for refused in [
+            "",
+            " \n ",
+            "zq\ttab",
+            "zq\r\nzq",
+            &format!("{most}\nzq"),
+            &"z".repeat(NOTICE_MAX + 1),
+        ] {
+            assert!(set(Some(refused)).is_err(), "{refused:?}");
+        }
+        set(Some("zq\nzq")).unwrap();
+        let kept = |store: &mut Store| store.moderation().site_setting(SiteSetting::Notice);
+        assert_eq!(kept(&mut store).unwrap().as_deref(), Some("zq\nzq"));
+        let mut moderation = store.moderation();
+        (moderation.set_site_settings(admin, &[(SiteSetting::Notice, None)])).unwrap();
+        assert_eq!(kept(&mut store).unwrap(), None);
+        let audit = store.audit().tail(9, Some("server.notice")).unwrap();
+        let notes: Vec<_> = audit.iter().filter_map(|row| row.note.as_deref()).collect();
+        assert_eq!(notes, ["set", "set", "set", "cleared"]);
+    }
 
     /// Trade blocks join the sanctions; notes, shared addresses and address bans are kept, and
     /// only the bans in force are listed.

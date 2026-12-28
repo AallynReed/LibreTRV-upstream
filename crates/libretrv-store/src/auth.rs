@@ -392,7 +392,7 @@ fn code_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CodeRow> {
     })
 }
 
-fn login_of(conn: &Connection, account: AccountId) -> Result<Option<Login>> {
+pub(crate) fn login_of(conn: &Connection, account: AccountId) -> Result<Option<Login>> {
     Ok(conn
         .query_row(
             &format!(
@@ -569,12 +569,20 @@ fn drop_account(conn: &Connection, last_dropped: &mut i64, account: AccountId) -
 }
 
 fn revoke_all(conn: &Connection, account: AccountId, now: OffsetDateTime) -> Result<usize> {
+    conn.execute("DELETE FROM kept_sign_ins WHERE account_id = ?1", [account])?;
+    crate::oauth::withdraw_all(conn, account)?;
     Ok(conn.execute(
         "UPDATE auth_tickets SET revoked_at = ?2
          WHERE account_id = ?1 AND revoked_at IS NULL AND expires_at > ?2",
         params![account, Ts(now)],
     )?)
 }
+
+/// How long a kept sign-in lasts from its last use.
+pub const KEPT_FOR: time::Duration = time::Duration::days(30);
+
+/// Most sign-ins kept of one account.
+const KEPT_SIGN_INS: i64 = 8;
 
 /// Login, ticket, code and setting operations; obtained from [`Store::auth`].
 pub struct Auth<'s> {
@@ -613,7 +621,9 @@ impl Auth<'_> {
                     params![account, sign_up.login_name, sign_up.password_hash, Ts(now)],
                 )?;
                 let revoked = revoke_all(&tx, account, now)?;
-                let note = format!("login set by a setup code; {revoked} ticket(s) revoked");
+                let note = format!(
+                    "login set by a setup code on the account page; {revoked} ticket(s) revoked"
+                );
                 audit::note(&tx, actor, "auth.setup", &account.audit_target(), &note)?;
                 SignedUp::SetUp { account }
             }
@@ -640,7 +650,7 @@ impl Auth<'_> {
                     None => "open sign-up".to_owned(),
                 };
                 let wait = if approved { "" } else { "; waits for approval" };
-                let note = format!("signed up by {how}{wait}");
+                let note = format!("signed up on the account page by {how}{wait}");
                 audit::note(&tx, actor, "auth.signup", &account.audit_target(), &note)?;
                 SignedUp::Created { account, approved }
             }
@@ -983,7 +993,9 @@ impl Auth<'_> {
             return Err(StoreError::AccountNotFound(account));
         }
         let revoked = revoke_all(&tx, account, now)?;
-        let note = format!("password changed; {revoked} ticket(s) revoked");
+        let note = format!(
+            "password changed by its player on the account page; {revoked} ticket(s) revoked"
+        );
         audit::note(&tx, actor, "auth.password", &account.audit_target(), &note)?;
         tx.commit()?;
         Ok(revoked)
@@ -1089,6 +1101,63 @@ impl Auth<'_> {
         Ok(())
     }
 
+    /// Keeps a sign-in of `account` under its token's digest, in place of its oldest past
+    /// `KEPT_SIGN_INS`.
+    pub fn keep_sign_in(
+        &mut self,
+        account: AccountId,
+        token_hash: &[u8; 32],
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        let tx = self.store.conn.transaction()?;
+        accounts::ensure_exists(&tx, account)?;
+        tx.execute(
+            "DELETE FROM kept_sign_ins WHERE used_at <= ?1",
+            [Ts(now.saturating_sub(KEPT_FOR))],
+        )?;
+        tx.execute(
+            "DELETE FROM kept_sign_ins WHERE token_hash IN (
+                 SELECT token_hash FROM kept_sign_ins WHERE account_id = ?1
+                 ORDER BY used_at DESC LIMIT -1 OFFSET ?2)",
+            params![account, KEPT_SIGN_INS - 1],
+        )?;
+        tx.execute(
+            "INSERT INTO kept_sign_ins (token_hash, account_id, created_at, used_at)
+             VALUES (?1, ?2, ?3, ?3)",
+            params![&token_hash[..], account, Ts(now)],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The account of the sign-in kept under `token_hash`, which lasts [`KEPT_FOR`] from `now` on;
+    /// `None` once it has ended.
+    pub fn kept_sign_in(
+        &mut self,
+        token_hash: &[u8; 32],
+        now: OffsetDateTime,
+    ) -> Result<Option<AccountId>> {
+        Ok(self
+            .store
+            .conn
+            .query_row(
+                "UPDATE kept_sign_ins SET used_at = ?2 WHERE token_hash = ?1 AND used_at > ?3
+                 RETURNING account_id",
+                params![&token_hash[..], Ts(now), Ts(now.saturating_sub(KEPT_FOR))],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Ends the sign-in kept under `token_hash`.
+    pub fn end_kept_sign_in(&mut self, token_hash: &[u8; 32]) -> Result<()> {
+        self.store.conn.execute(
+            "DELETE FROM kept_sign_ins WHERE token_hash = ?1",
+            [&token_hash[..]],
+        )?;
+        Ok(())
+    }
+
     /// The tickets that still log in at `now`, of `account` or of all, newest first.
     pub fn live_tickets(
         &self,
@@ -1106,10 +1175,21 @@ impl Auth<'_> {
 
     /// Revokes every live ticket of `account`. Audited as `auth.revoke`. Returns how many.
     pub fn revoke_tickets(&mut self, actor: Actor, account: AccountId) -> Result<usize> {
+        self.revoke(actor, account, "")
+    }
+
+    /// Revokes every live ticket of `account` as [`Auth::revoke_tickets`] does, as its player
+    /// signed out everywhere on the account page (the audit row says so).
+    pub fn sign_out_everywhere(&mut self, account: AccountId) -> Result<usize> {
+        let by = "signed out everywhere by its player on the account page; ";
+        self.revoke(Actor::server(), account, by)
+    }
+
+    fn revoke(&mut self, actor: Actor, account: AccountId, by: &str) -> Result<usize> {
         let tx = self.store.conn.transaction()?;
         accounts::ensure_exists(&tx, account)?;
         let revoked = revoke_all(&tx, account, ts::now())?;
-        let note = format!("{revoked} ticket(s) revoked");
+        let note = format!("{by}{revoked} ticket(s) revoked");
         audit::note(&tx, actor, "auth.revoke", &account.audit_target(), &note)?;
         tx.commit()?;
         Ok(revoked)
@@ -1367,6 +1447,25 @@ mod tests {
         ] {
             assert!(!is_login_name(bad), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn kept_sign_ins_end_unused_and_past_eight() {
+        let mut store = Store::open_in_memory().unwrap();
+        let mine = store.accounts().allow(admin(), "123456789", None).unwrap();
+        let start = OffsetDateTime::now_utc();
+        let day = |days| start + time::Duration::days(days);
+        let mut auth = store.auth();
+        for number in 0..9u8 {
+            let at = start + time::Duration::seconds(number.into());
+            auth.keep_sign_in(mine.id, &[number; 32], at).unwrap();
+        }
+        assert_eq!(auth.kept_sign_in(&[0; 32], day(1)).unwrap(), None);
+        assert_eq!(auth.kept_sign_in(&[1; 32], day(1)).unwrap(), Some(mine.id));
+        assert_eq!(auth.kept_sign_in(&[1; 32], day(30)).unwrap(), Some(mine.id));
+        assert_eq!(auth.kept_sign_in(&[2; 32], day(31)).unwrap(), None);
+        auth.end_kept_sign_in(&[1; 32]).unwrap();
+        assert_eq!(auth.kept_sign_in(&[1; 32], day(31)).unwrap(), None);
     }
 
     #[test]

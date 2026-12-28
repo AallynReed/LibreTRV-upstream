@@ -9,12 +9,13 @@ use clap::builder::TypedValueParser;
 use clap::error::ErrorKind;
 use clap::{Parser, Subcommand, ValueEnum};
 use libretrv_admin::{
-    AUDIT_TAIL_MAX, AccountRef, AreaId, CLASS_LEVEL_MAX, ChatChannel, ChatText, ClassName,
-    CollectableKey, CollectionKindName, ContainerName, DEFAULT_SOCKET_PATH, DisplayName, Emote,
-    EntityRef, GARDEN_AGE_MAX, GEAR_LEVEL_MAX, GEM_LEVEL_MAX, GEM_TIER_MAX, GRANT_MAX, GearType,
-    GlyphAccountId, ITEM_SEARCH_MAX, InvalidValue, ItemQuery, ItemSearchKind, MASTERY_GRANT_MAX,
-    MASTERY_LEVEL_MAX, MergeMode, MobName, PUPPET_SPAWN_MAX, PendingToken, PrefabPath,
-    PuppetAction, StatGiven, StyleName, TelemetryWindow, TowerDifficulty, WALLET_GRANT_MAX,
+    AUDIT_TAIL_MAX, AccountRef, ApiPart, ApiScope, AreaId, CLASS_LEVEL_MAX, ChatChannel, ChatText,
+    ClassName, CollectableKey, CollectionKindName, ContainerName, DEFAULT_SOCKET_PATH, DisplayName,
+    Emote, EntityRef, GARDEN_AGE_MAX, GEAR_LEVEL_MAX, GEM_LEVEL_MAX, GEM_TIER_MAX, GRANT_MAX,
+    GearType, GlyphAccountId, ITEM_SEARCH_MAX, InvalidValue, ItemQuery, ItemSearchKind,
+    MASTERY_GRANT_MAX, MASTERY_LEVEL_MAX, MergeMode, MobName, NAME_SEARCH_MAX, NameSearchKind,
+    NoticeText, PUPPET_SPAWN_MAX, PendingToken, PrefabPath, PuppetAction, RedirectAddress,
+    StatGiven, StyleName, TelemetryWindow, TowerDifficulty, WALLET_GRANT_MAX, WebAddress,
     WorldKind, WorldName, WorldRef, XP_GRANT_MAX, parse_rarity,
 };
 use libretrv_admin::{BENCH_MINUTES_MAX, BENCH_PLAYERS_MAX, BENCH_SECONDS_MAX, BenchActivity};
@@ -143,6 +144,9 @@ pub enum Command {
     /// revoking them.
     #[command(subcommand)]
     Auth(AuthCommand),
+    /// The HTTP API: its switch and the apps that may ask players for their data.
+    #[command(subcommand)]
+    Api(ApiCommand),
     /// Invite codes for sign-up (auth.mode libre): make, list, revoke.
     #[command(subcommand)]
     Invite(InviteCommand),
@@ -165,6 +169,27 @@ pub enum Command {
     /// Give, take and list a player's items (a player in a world sees a change at once).
     #[command(subcommand)]
     Item(ItemCommand),
+    /// List the names another command takes, those that start with the words first.
+    #[command(after_help = NAMES_HELP)]
+    Names {
+        /// Which names.
+        #[arg(value_name = "KIND", value_parser = quiet::<NameSearchKind>())]
+        kind: NameSearchKind,
+        /// Words of the name or of its text, quoted if more than one.
+        #[arg(value_name = "QUERY", default_value = "")]
+        query: String,
+        /// The progression system of a star, or the collection kind of a collectable.
+        #[arg(long, value_name = "NAME")]
+        within: Option<String>,
+        /// At most this many.
+        #[arg(
+            long,
+            value_name = "N",
+            default_value_t = 30,
+            value_parser = clap::value_parser!(u32).range(1..=i64::from(NAME_SEARCH_MAX))
+        )]
+        limit: u32,
+    },
     /// Give a player gear.
     #[command(subcommand)]
     Gear(GearCommand),
@@ -309,6 +334,27 @@ pub enum ServerCommand {
         text: Option<ChatText>,
         /// Clear it.
         #[arg(long, conflicts_with = "text")]
+        clear: bool,
+    },
+    /// Set the notice on the account site's sign-in and sign-up pages, or clear it.
+    Notice {
+        /// The notice, quoted, at most 6 lines; leave it out with --clear.
+        #[arg(value_parser = quiet::<NoticeText>(), required_unless_present = "clear")]
+        text: Option<NoticeText>,
+        /// Clear it.
+        #[arg(long, conflicts_with = "text")]
+        clear: bool,
+    },
+    /// Set the picture that the launcher shows, or clear it.
+    Banner {
+        /// The picture's https:// address; leave it out with --clear.
+        #[arg(value_parser = quiet::<WebAddress>(), required_unless_present = "clear")]
+        picture: Option<WebAddress>,
+        /// The page that a click on it opens.
+        #[arg(long, value_parser = quiet::<WebAddress>(), conflicts_with = "clear")]
+        link: Option<WebAddress>,
+        /// Clear it.
+        #[arg(long, conflicts_with = "picture")]
         clear: bool,
     },
     /// Allow logins only for staff (privilege 400 or more) and admin.chat_accounts; everyone else
@@ -551,6 +597,9 @@ pub enum ItemCommand {
     },
 }
 
+const NAMES_HELP: &str = "KIND is star, adventure, story_step, counter, badge, title, gift, \
+     product, entitlement, dungeon, costume, command, collectable, gem_ability or pvp_map.";
+
 /// The kinds of items `item find` looks at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum ItemKindArg {
@@ -563,6 +612,8 @@ pub enum ItemKindArg {
     Equipment,
     /// What a player's bags hold, which `item grant` gives.
     Holdable,
+    /// What `world place` places.
+    Placeable,
 }
 
 impl From<ItemKindArg> for ItemSearchKind {
@@ -573,6 +624,7 @@ impl From<ItemKindArg> for ItemSearchKind {
             ItemKindArg::Gem => Self::Gem,
             ItemKindArg::Equipment => Self::Equipment,
             ItemKindArg::Holdable => Self::Holdable,
+            ItemKindArg::Placeable => Self::Placeable,
         }
     }
 }
@@ -1355,6 +1407,77 @@ pub enum GemCommand {
     },
 }
 
+/// `api` verbs.
+#[derive(Debug, Subcommand)]
+pub enum ApiCommand {
+    /// Show whether the API answers and the registered apps.
+    Status,
+    /// Switch the API or parts of it on, kept over trvd.yaml's api section.
+    On {
+        /// Only these parts: status, boards, players, profile, inventory, currencies, playtime, claims,
+        /// collections, stats, clubs.
+        #[arg(value_name = "PART", value_parser = quiet::<ApiPart>())]
+        parts: Vec<ApiPart>,
+    },
+    /// Switch the API or parts of it off, kept over trvd.yaml's api section.
+    Off {
+        /// Only these parts: status, boards, players, profile, inventory, currencies, playtime, claims,
+        /// collections, stats, clubs.
+        #[arg(value_name = "PART", value_parser = quiet::<ApiPart>())]
+        parts: Vec<ApiPart>,
+    },
+    /// Register an app; its secret is shown this once.
+    Add {
+        /// Its name, which players see.
+        name: String,
+        /// What it is for, in a sentence that players see.
+        #[arg(long, value_name = "TEXT")]
+        about: String,
+        /// An address players are sent back to, to the letter; give it once per address.
+        #[arg(long, value_name = "ADDRESS", required = true, value_parser = quiet::<RedirectAddress>())]
+        redirect: Vec<RedirectAddress>,
+        /// What it may ask for: profile, inventory, currencies, playtime, claims, collections, stats, clubs.
+        #[arg(long, value_name = "SCOPE", required = true, value_delimiter = ',', value_parser = quiet::<ApiScope>())]
+        scopes: Vec<ApiScope>,
+        /// Its page.
+        #[arg(long, value_name = "ADDRESS", value_parser = quiet::<WebAddress>())]
+        homepage: Option<WebAddress>,
+        /// It runs on players' devices or in their browsers, so it gets no secret.
+        #[arg(long)]
+        public: bool,
+    },
+    /// Switch an app on again.
+    Enable {
+        /// The app's id (`api status`).
+        id: i64,
+    },
+    /// Switch an app off: its tokens end and it can ask nobody.
+    Disable {
+        /// The app's id (`api status`).
+        id: i64,
+    },
+    /// Give an app a limit of its own, or without a number the one that all have.
+    Limit {
+        /// The app's id (`api status`).
+        id: i64,
+        /// Requests a minute for one player, 1 to 6000.
+        per_minute: Option<u32>,
+    },
+    /// Give an app another secret, shown this once; the one before and its tokens end.
+    Secret {
+        /// The app's id (`api status`).
+        id: i64,
+    },
+    /// Remove an app with all that players allowed it. Requires --yes.
+    Remove {
+        /// The app's id (`api status`).
+        id: i64,
+        /// Confirm it.
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
 /// `invite` verbs.
 #[derive(Debug, Subcommand)]
 pub enum InviteCommand {
@@ -1427,9 +1550,11 @@ pub enum AuthCommand {
     /// Show the auth mode, the sign-up rules in force, the key exchange and the counts.
     Status,
     /// Switch sign-up to open, by invite or off, and approval of each sign-up on or off; the
-    /// switch is kept over trvd.yaml's auth.signup and auth.approval.
+    /// switch is kept over trvd.yaml's auth.signup and auth.approval. trvd's web page follows it at
+    /// once.
     Signup {
-        /// open: anyone may sign up; invite: a code is needed; off: nobody signs up.
+        /// open: anyone may sign up, on trvd's web page alone while auth.web_signup is on, else in
+        /// game; invite: a code is needed, in game or on that page; off: nobody signs up.
         #[arg(value_enum)]
         mode: SignupArg,
         /// Each new sign-up waits for `account allow-pending signup-<id>`.

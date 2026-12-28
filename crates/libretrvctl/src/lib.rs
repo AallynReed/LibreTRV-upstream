@@ -25,11 +25,11 @@ use libretrv_admin::{
     CornerstoneImportParams, GearGrantParams, GemAbility, GemElement, GemGrantParams, GemShorthand,
     ITEM_SEARCH_MAX, ImportApplyParams, ImportSkipParams, InventoryGrantParams,
     InventoryRemoveParams, ItemQuery, ItemSearchKind, ItemSearchParams, LevelSetParams,
-    MAX_LINE_BYTES, MasteryGrantParams, MasterySetParams, PrefabPath, PuppetActParams,
-    PuppetAction, PuppetAddParams, PuppetParams, Request, WorldAssignParams, WorldCreateParams,
-    WorldDungeonPlaceParams, WorldKind, WorldParams, WorldPlaceObjectParams, WorldProtectParams,
-    WorldProtectionParams, WorldPvpParams, WorldRegenParams, WorldResetParams, WorldTpParams,
-    WorldUnprotectParams, WorldZoneParams, XpGrantParams,
+    MAX_LINE_BYTES, MasteryGrantParams, MasterySetParams, NameSearchParams, PrefabPath,
+    PuppetActParams, PuppetAction, PuppetAddParams, PuppetParams, Request, WorldAssignParams,
+    WorldCreateParams, WorldDungeonPlaceParams, WorldKind, WorldParams, WorldPlaceObjectParams,
+    WorldProtectParams, WorldProtectionParams, WorldPvpParams, WorldRegenParams, WorldResetParams,
+    WorldTpParams, WorldUnprotectParams, WorldZoneParams, XpGrantParams,
 };
 use libretrv_admin::{
     AdventureParams, BadgesGrantParams, BoardsClearParams, BoardsShowParams, ChallengeStartParams,
@@ -46,14 +46,14 @@ use serde_json::Value;
 
 pub use cli::Cli;
 use cli::{
-    AccountCommand, AdventuresCommand, AuditCommand, AuthCommand, BadgesCommand, BenchCommand,
-    BoardsCommand, ChallengeCommand, ClaimsCommand, ClubCommand, CollectionCommand, Command,
-    CornerstoneCommand, CraftingCommand, DailyCommand, DungeonCommand, GardenCommand, GearCommand,
-    GemCommand, GoldenThreadCommand, ImportCommand, IncludeArg, InviteCommand, ItemCommand,
-    LevelCommand, ListingStateArg, MarketCommand, MasteryCommand, MetricsCommand, MobCommand,
-    ModCommand, MuteChannelArg, OnOff, PuppetCommand, PvpCommand, RedeemCommand, RestedCommand,
-    ServerCommand, SignupArg, StoreCommand, TelemetryCommand, TitlesCommand, TomeCommand,
-    TradeCommand, WalletCommand, WorldCommand, XpCommand,
+    AccountCommand, AdventuresCommand, ApiCommand, AuditCommand, AuthCommand, BadgesCommand,
+    BenchCommand, BoardsCommand, ChallengeCommand, ClaimsCommand, ClubCommand, CollectionCommand,
+    Command, CornerstoneCommand, CraftingCommand, DailyCommand, DungeonCommand, GardenCommand,
+    GearCommand, GemCommand, GoldenThreadCommand, ImportCommand, IncludeArg, InviteCommand,
+    ItemCommand, LevelCommand, ListingStateArg, MarketCommand, MasteryCommand, MetricsCommand,
+    MobCommand, ModCommand, MuteChannelArg, OnOff, PuppetCommand, PvpCommand, RedeemCommand,
+    RestedCommand, ServerCommand, SignupArg, StoreCommand, TelemetryCommand, TitlesCommand,
+    TomeCommand, TradeCommand, WalletCommand, WorldCommand, XpCommand,
 };
 
 /// Success.
@@ -338,6 +338,46 @@ where
     }
 }
 
+/// The request of an `api` verb.
+fn api_request(verb: ApiCommand) -> Result<Request, Failure> {
+    use libretrv_admin::{
+        ApiAppAddParams, ApiAppLimitParams, ApiAppParams, ApiAppSwitchParams, ApiSetParams,
+    };
+    Ok(match verb {
+        ApiCommand::Status => Request::ApiStatus,
+        ApiCommand::On { parts } => Request::ApiSet(ApiSetParams { on: true, parts }),
+        ApiCommand::Off { parts } => Request::ApiSet(ApiSetParams { on: false, parts }),
+        ApiCommand::Add {
+            name,
+            about,
+            redirect,
+            scopes,
+            homepage,
+            public,
+        } => Request::ApiAppAdd(ApiAppAddParams {
+            name,
+            about,
+            homepage,
+            redirects: redirect,
+            scopes,
+            public,
+        }),
+        ApiCommand::Enable { id } => Request::ApiAppSwitch(ApiAppSwitchParams { id, on: true }),
+        ApiCommand::Disable { id } => Request::ApiAppSwitch(ApiAppSwitchParams { id, on: false }),
+        ApiCommand::Limit { id, per_minute } => {
+            Request::ApiAppLimit(ApiAppLimitParams { id, per_minute })
+        }
+        ApiCommand::Secret { id } => Request::ApiAppSecret(ApiAppParams { id }),
+        ApiCommand::Remove { id, yes: true } => Request::ApiAppRemove(ApiAppParams { id }),
+        ApiCommand::Remove { id, yes: false } => {
+            return Err(Failure::Usage(format!(
+                "api remove ends app {id} for every player who allowed it; re-run with --yes to \
+                 confirm"
+            )));
+        }
+    })
+}
+
 /// How often `bench run` looks how many players are in.
 const BENCH_POLL: Duration = Duration::from_millis(500);
 /// The longest it waits for a step's players to be in: a world past its limit takes them ever
@@ -522,13 +562,19 @@ fn stack_arg(text: &str) -> Result<libretrv_admin::operations::Stack, Failure> {
 
 /// A `server` verb's request but `metrics`'s.
 fn server_request(verb: ServerCommand) -> Result<Request, Failure> {
-    use libretrv_admin::{LockParams, MotdParams, ServerSayParams, ShutdownParams};
+    use libretrv_admin::{
+        BannerParams, LockParams, MotdParams, NoticeParams, ServerSayParams, ShutdownParams,
+    };
     Ok(match verb {
         ServerCommand::Metrics => Request::ServerMetrics,
         ServerCommand::Reload => Request::ServerReload,
         ServerCommand::State => Request::ServerState,
         ServerCommand::Say { text, world } => Request::ServerSay(ServerSayParams { text, world }),
         ServerCommand::Motd { text, .. } => Request::ServerMotd(MotdParams { text }),
+        ServerCommand::Notice { text, .. } => Request::ServerNotice(NoticeParams { text }),
+        ServerCommand::Banner { picture, link, .. } => {
+            Request::ServerBanner(BannerParams { picture, link })
+        }
         ServerCommand::Lock => Request::ServerLock(LockParams { on: true }),
         ServerCommand::Unlock => Request::ServerLock(LockParams { on: false }),
         ServerCommand::Shutdown { cancel: true, .. } => Request::ServerShutdown(ShutdownParams {
@@ -692,6 +738,7 @@ fn plan(command: Command) -> Result<Plan, Failure> {
         Command::Auth(AuthCommand::Sessions { account }) => {
             Request::AuthSessions(libretrv_admin::AuthSessionsParams { account })
         }
+        Command::Api(verb) => api_request(verb)?,
         Command::Invite(InviteCommand::Create {
             uses,
             days,
@@ -1122,6 +1169,17 @@ fn plan(command: Command) -> Result<Plan, Failure> {
                 limit: Some(limit),
             })
         }
+        Command::Names {
+            kind,
+            query,
+            within,
+            limit,
+        } => Request::NameSearch(NameSearchParams {
+            kind,
+            query,
+            within,
+            limit: Some(limit),
+        }),
         Command::Item(ItemCommand::Remove {
             account,
             container,
@@ -1978,6 +2036,8 @@ fn print_result(
         }),
         Request::ServerSay(_) => show(out, err, value, render::announced),
         Request::ServerMotd(_)
+        | Request::ServerNotice(_)
+        | Request::ServerBanner(_)
         | Request::ServerLock(_)
         | Request::ServerShutdown(_)
         | Request::ServerState => show(out, err, value, render::server_state),
@@ -1985,6 +2045,15 @@ fn print_result(
         Request::AccountRename(_) => show(out, err, value, render::renamed),
         Request::AccountReclaimNames(_) => show(out, err, value, render::reclaimed),
         Request::AuthStatus | Request::AuthSignup(_) => show(out, err, value, render::auth_status),
+        Request::ApiStatus | Request::ApiSet(_) => show(out, err, value, render::api_status),
+        Request::ApiAppAdd(_) | Request::ApiAppSecret(_) => {
+            show(out, err, value, render::api_app_issued)
+        }
+        Request::ApiAppSwitch(_) | Request::ApiAppLimit(_) | Request::ApiAppRemove(_) => {
+            show(out, err, value, |out, app: &libretrv_admin::ApiApp| {
+                render::api_apps(out, std::slice::from_ref(app))
+            })
+        }
         Request::AuthSessions(_) => show(out, err, value, |out, list: &Vec<TicketInfo>| {
             render::tickets(out, list)
         }),
@@ -2052,6 +2121,7 @@ fn print_result(
         }
         Request::CollectionList(_) => show(out, err, value, render::collections_held),
         Request::ItemSearch(_) => show(out, err, value, render::item_matches),
+        Request::NameSearch(_) => show(out, err, value, render::name_matches),
         Request::TradeList => show(out, err, value, |out, posts: &Vec<TradePostReport>| {
             render::trades(out, posts)
         }),
@@ -2417,6 +2487,32 @@ mod tests {
                 {"kind": "equipment", "resolve": "zq party hat", "then": {"puppet": 1}},
             "item find 'party hat' --kind gear --limit 5" => {"method": "item.search",
                 "params": {"kind": "gear", "limit": 5, "query": "party hat"}},
+            "server notice 'Test phase'" => {"method": "server.notice",
+                "params": {"text": "Test phase"}},
+            "server notice --clear" => {"method": "server.notice", "params": {}},
+            "server banner https://example.org/a.png --link https://example.org/news" =>
+                {"method": "server.banner", "params": {
+                    "picture": "https://example.org/a.png", "link": "https://example.org/news"}},
+            "server banner --clear" => {"method": "server.banner", "params": {}},
+            "api status" => {"method": "api.status"},
+            "api on" => {"method": "api.set", "params": {"on": true}},
+            "api off inventory boards" => {"method": "api.set",
+                "params": {"on": false, "parts": ["inventory", "boards"]}},
+            "api add 'zq app' --about 'Shows things.' --redirect https://app.example.org/back --scopes profile,claims" =>
+                {"method": "api.app_add", "params": {"name": "zq app", "about": "Shows things.",
+                "redirects": ["https://app.example.org/back"], "scopes": ["profile", "claims"],
+                "public": false}},
+            "api disable 2" => {"method": "api.app_switch", "params": {"id": 2, "on": false}},
+            "api limit 2 600" => {"method": "api.app_limit", "params": {"id": 2, "per_minute": 600}},
+            "api limit 2" => {"method": "api.app_limit", "params": {"id": 2}},
+            "api secret 2" => {"method": "api.app_secret", "params": {"id": 2}},
+            "api remove 2" => {"usage": "api remove ends app 2 for every player who allowed it; re-run with --yes to confirm"},
+            "api remove 2 --yes" => {"method": "api.app_remove", "params": {"id": 2}},
+            "names title" => {"method": "name.search",
+                "params": {"kind": "title", "limit": 30, "query": ""}},
+            "names collectable 'zq wings' --within wings --limit 5" => {"method": "name.search",
+                "params": {"kind": "collectable", "limit": 5, "query": "zq wings",
+                "within": "wings"}},
             "item grant 3 placeable/block/primal/yellow 40" =>
                 {"method": "inventory.grant", "params": {"account": 3, "count": 40,
                 "prefab": "placeable/block/primal/yellow"}},

@@ -122,6 +122,7 @@ pub mod market;
 pub mod metrics;
 mod migrate;
 pub mod moderation;
+pub mod oauth;
 pub mod objects;
 pub mod operations;
 pub mod profile;
@@ -129,6 +130,7 @@ pub mod shop;
 pub mod titles;
 pub mod trades;
 mod ts;
+pub mod visibility;
 pub mod worlds;
 
 pub use accounts::{Account, Accounts, CHOSEN_NAME_LEN, NameRefusal, RenameBy, mask_glyph_id};
@@ -166,7 +168,7 @@ pub use market::{
 pub use metrics::{Metrics, Ranked, Score, Standing};
 pub use moderation::{
     AddressBanRow, AltRow, Moderation, MuteChannel, NOTE_MAX, NewSanction, NoteRow, ReportRow,
-    SanctionKind, SanctionRow, ServerSetting,
+    SanctionKind, SanctionRow, ServerSetting, SiteSetting,
 };
 pub use objects::{
     MAX_OBJECT_PATH, NewObject, OBJECT_ROTATIONS, OBJECT_TILTS, PlacedObject, PlacedObjects,
@@ -185,6 +187,7 @@ pub use titles::{TitleRow, Titles, WORN_PREFIX, WORN_SUFFIX};
 pub use trades::{
     ChestStorage, Held, HeldChest, HeldRows, MovedStack, TRADE_ACTION, TradeEntry, Trades,
 };
+pub use visibility::{Seen, Shows, Visibility};
 pub use worlds::{
     Aabb, GardenRow, InvalidAabb, MAX_TIER, NewWorld, PlacedDungeonRow, ProtectedArea,
     TerraformRow, TowerArrival, World, WorldKind, WorldReset, Worlds,
@@ -411,6 +414,11 @@ impl Store {
         Market { store: self }
     }
 
+    /// What strangers see of players ([`visibility`]).
+    pub fn visibility(&mut self) -> Visibility<'_> {
+        Visibility { store: self }
+    }
+
     /// What clubs' chests hold ([`ClubChestItems`]).
     pub fn club_chest_items(&mut self) -> ClubChestItems<'_> {
         ClubChestItems { store: self }
@@ -454,6 +462,11 @@ impl Store {
     /// Bans, mutes, kicks, spam reports and the server switches ([`moderation`]).
     pub fn moderation(&mut self) -> Moderation<'_> {
         Moderation { store: self }
+    }
+
+    /// The HTTP API's apps, what players allowed them and their tokens ([`oauth`]).
+    pub fn oauth(&mut self) -> oauth::OAuth<'_> {
+        oauth::OAuth { store: self }
     }
 
     /// Persisted chunk edits.

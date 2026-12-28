@@ -14,14 +14,14 @@ use libretrv_admin::results::{
     Sanctioned, ServerState, ShutdownInfo,
 };
 use libretrv_admin::{
-    AccountParams, AccountRef, AdminError, DeniedListParams, DenyParams, KickParams, KickTo,
-    LockParams, MotdParams, MuteChannelName, NoteParams, PlayerCommandParams, ReportResolveParams,
-    ReportsListParams, SHUTDOWN_SECONDS_DEFAULT, ServerSayParams, ShutdownParams, UndenyParams,
-    to_result,
+    AccountParams, AccountRef, AdminError, BannerParams, DeniedListParams, DenyParams, KickParams,
+    KickTo, LockParams, MotdParams, MuteChannelName, NoteParams, NoticeParams, PlayerCommandParams,
+    ReportResolveParams, ReportsListParams, SHUTDOWN_SECONDS_DEFAULT, ServerSayParams,
+    ShutdownParams, UndenyParams, to_result,
 };
 use libretrv_store::{
     AccountId, Actor, AddressBanRow, MuteChannel, NewSanction, NoteRow, ReportRow, SanctionKind,
-    SanctionRow, ServerSetting, Store, StoreError,
+    SanctionRow, ServerSetting, SiteSetting, Store, StoreError,
 };
 use serde_json::Value;
 use time::OffsetDateTime;
@@ -571,6 +571,48 @@ impl Backend {
         to_result(&self.server_state().await?)
     }
 
+    /// `server.notice`.
+    pub(super) async fn notice(
+        &self,
+        actor: Actor,
+        params: NoticeParams,
+    ) -> Result<Value, AdminError> {
+        let text = params.text.map(|text| text.as_str().to_owned());
+        let kept = text.clone();
+        self.store(move |store| {
+            Ok(store
+                .moderation()
+                .set_site_settings(actor, &[(SiteSetting::Notice, kept.as_deref())])?)
+        })
+        .await?;
+        self.shared.moderation.set_site(|site| site.notice = text);
+        to_result(&self.server_state().await?)
+    }
+
+    /// `server.banner`.
+    pub(super) async fn banner(
+        &self,
+        actor: Actor,
+        params: BannerParams,
+    ) -> Result<Value, AdminError> {
+        let picture = params.picture.map(String::from);
+        let link = params.link.map(String::from);
+        let kept = (picture.clone(), link.clone());
+        self.store(move |store| {
+            let settings = [
+                (SiteSetting::Banner, kept.0.as_deref()),
+                (SiteSetting::BannerLink, kept.1.as_deref()),
+            ];
+            Ok(store.moderation().set_site_settings(actor, &settings)?)
+        })
+        .await?;
+        self.shared.moderation.set_site(|site| {
+            site.banner = picture;
+            site.banner_link = link;
+        });
+        to_result(&self.server_state().await?)
+    }
+
     /// `server.lock`.
     pub(super) async fn lock(&self, actor: Actor, params: LockParams) -> Result<Value, AdminError> {
         let value = params.on.then_some("1");
@@ -614,9 +656,13 @@ impl Backend {
             .await?;
         let moderation = &self.shared.moderation;
         let now = OffsetDateTime::now_utc();
+        let site = moderation.site();
         Ok(ServerState {
             locked: moderation.locked(),
             motd: moderation.motd(),
+            notice: site.notice,
+            banner: site.banner,
+            banner_link: site.banner_link,
             shutdown: moderation.countdown().map(|(at, restart)| ShutdownInfo {
                 at: timestamp(at),
                 seconds_left: u64::try_from((at - now).whole_seconds().max(0)).unwrap_or(0),

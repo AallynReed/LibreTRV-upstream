@@ -6,6 +6,7 @@ pub mod kit;
 pub(crate) mod password;
 pub(crate) mod tickets;
 
+use std::net::IpAddr;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -16,6 +17,7 @@ use time::OffsetDateTime;
 use zeroize::Zeroizing;
 
 use crate::config::{AuthConfig, AuthMode, KeyExchangeMode, SignupMode};
+use crate::net::Counted;
 
 /// The file in `auth.secrets_dir` holding the key tickets are signed with.
 pub const TICKET_KEY_FILE: &str = "ticket.key";
@@ -32,6 +34,14 @@ pub struct AuthSettings {
     pub(crate) signup_window: time::Duration,
     /// Whether the web page signs up (`auth.web_signup`).
     pub(crate) web_signup: bool,
+    /// The server's name (`launcher.name`).
+    pub(crate) name: String,
+    /// Whether the HTTP API is on, unless an admin switched it (`api.enabled`).
+    pub(crate) api: bool,
+    /// The parts of it that are off, unless an admin switched them (`api.off`).
+    pub(crate) api_off: Vec<libretrv_admin::ApiPart>,
+    /// `auth.public_url`.
+    pub(crate) public_url: Option<String>,
     pub(crate) ticket_lifetime: time::Duration,
     pub(crate) bind_address: bool,
     pub(crate) trusted_proxies: Vec<IpNet>,
@@ -73,6 +83,10 @@ impl AuthSettings {
             },
             signup_window: time::Duration::minutes(i64::from(config.signup_window)),
             web_signup: config.web_signup,
+            name: String::new(),
+            api: false,
+            api_off: Vec::new(),
+            public_url: config.public_url.clone(),
             ticket_lifetime: time::Duration::hours(i64::from(config.ticket_lifetime_h)),
             bind_address: config.bind_ticket_address,
             trusted_proxies: config.trusted_proxies.clone(),
@@ -106,6 +120,21 @@ impl AuthSettings {
     #[must_use]
     pub fn with_web_signup(mut self) -> Self {
         self.web_signup = true;
+        self
+    }
+
+    /// These settings with the HTTP API on at `site`, for tests.
+    #[must_use]
+    pub fn with_api(mut self, site: &str) -> Self {
+        self.api = true;
+        self.public_url = Some(site.to_owned());
+        self
+    }
+
+    /// These settings with trvd.yaml's `auth.signup: open`, for tests.
+    #[must_use]
+    pub fn with_open_sign_up(mut self) -> Self {
+        self.rules.mode = SignupMode::Open;
         self
     }
 
@@ -241,10 +270,12 @@ fn read_ticket_key(dir: &Path) -> Result<Vec<u8>, String> {
     Ok(key)
 }
 
-/// Wrong passwords in a row that lock a login.
-pub(crate) const MAX_FAILURES: u32 = 10;
+/// Wrong passwords in a row, from anywhere, that lock a login. One address reaches a limit of its
+/// own long before (`crate::web`).
+pub(crate) const MAX_FAILURES: u32 = 50;
 
-/// How long a locked login refuses every check, the right password included.
+/// How long a locked login refuses every check, the right password included, except from the
+/// addresses its player played from.
 pub(crate) const LOCK_FOR: time::Duration = time::Duration::minutes(15);
 
 /// The sign-up rules in force: trvd.yaml's `auth.signup` and `auth.approval`, or what an admin
@@ -270,6 +301,15 @@ impl SignUpRules {
             invites: self.mode != SignupMode::Off,
             approval: self.approval,
         }
+    }
+
+    /// The rules in the game's login window (`Shared::login_window_rules`), with trvd's web page
+    /// taking sign-ups or not.
+    pub(crate) fn in_login_window(mut self, web_signup: bool) -> Self {
+        if self.open() && web_signup {
+            self.mode = SignupMode::Off;
+        }
+        self
     }
 
     /// The word trvd.yaml and the admin use for the mode.
@@ -413,21 +453,33 @@ pub(crate) enum Lookup {
     Check(Option<Login>),
 }
 
-/// The first step of a login check: `login_name`'s login, unless it is locked at `now`; a
-/// sign-up past its window is dropped first, so its name is unknown again.
+/// The first step of a login check from `client`: `login_name`'s login, unless it is locked at
+/// `now` for an address its player never played from; a sign-up past its window is dropped first,
+/// so its name is unknown again.
 pub(crate) fn look_up(
     store: &mut Store,
     login_name: &str,
+    client: IpAddr,
     now: OffsetDateTime,
 ) -> Result<Lookup, StoreError> {
     store.auth().purge_provisional(now)?;
     let login = store.auth().login(login_name)?;
     match login {
-        Some(login) if login.locked_until.is_some_and(|until| now < until) => {
+        Some(login)
+            if login.locked_until.is_some_and(|until| now < until)
+                && !played_from(store, login.account, client)? =>
+        {
             Ok(Lookup::Locked(login))
         }
         login => Ok(Lookup::Check(login)),
     }
+}
+
+/// Whether `account` logged in to the game from `client`'s line.
+fn played_from(store: &mut Store, account: AccountId, client: IpAddr) -> Result<bool, StoreError> {
+    let addresses = store.moderation().addresses(account)?;
+    let mut lines = addresses.iter().filter_map(|ip| ip.parse::<IpAddr>().ok());
+    Ok(lines.any(|ip| ip.counted() == client.counted()))
 }
 
 /// How a login check ended.
@@ -487,7 +539,7 @@ pub(crate) fn check_password(
     typed: &str,
     now: OffsetDateTime,
 ) -> Result<Verdict, StoreError> {
-    match look_up(store, login_name, now)? {
+    match look_up(store, login_name, IpAddr::from([192, 0, 2, 1]), now)? {
         Lookup::Locked(_) => Ok(Verdict::Locked),
         Lookup::Check(login) => {
             let hash = login.as_ref().map(|login| login.password_hash.as_str());
@@ -551,9 +603,10 @@ mod tests {
         let refused = finish_sign_up(&mut store, rules, again.login_name, again.code, &hash);
         assert_eq!(refused, Err(SignUpError::Refused(AuthRefusal::CodeRefused)));
 
-        // Ten wrong passwords lock it, the right one included, until the lock ends.
+        // Enough wrong passwords lock it, the right one included, until the lock ends.
         for _ in 1..MAX_FAILURES - 1 {
-            check_password(&mut store, "newbie", "wrong horse", now).unwrap();
+            let login = store.auth().login("newbie").unwrap();
+            conclude(&mut store, login, false, now).unwrap();
         }
         assert_eq!(
             check_password(&mut store, "newbie", "wrong horse", now).unwrap(),
@@ -563,6 +616,13 @@ mod tests {
             check_password(&mut store, "newbie", "correct horse", now).unwrap(),
             Verdict::Locked
         );
+        // Not where its player played before.
+        let home = "2001:db8:1:2::7";
+        (store.moderation().logged_in_from(account, home, now)).unwrap();
+        for (from, known) in [("2001:db8:1:2::9", true), ("2001:db8:1:3::7", false)] {
+            let looked = look_up(&mut store, "newbie", from.parse().unwrap(), now).unwrap();
+            assert_eq!(matches!(looked, Lookup::Check(Some(_))), known, "{from}");
+        }
         let later = now + LOCK_FOR + time::Duration::SECOND;
         let verdict = check_password(&mut store, "newbie", "correct horse", later).unwrap();
         assert!(matches!(verdict, Verdict::Accepted(_)));

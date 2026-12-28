@@ -8,7 +8,7 @@ use libretrv_admin::results::{
     ClubSummary, CollectionListReport, CollectionReport, CornerstoneImported, DungeonList,
     DungeonPlaced, DungeonSummary, Given, HeldItem, Histogram, ImportStatus, InventoryReport,
     ItemMatch, ItemMatches, MadeItem, MasteryProgress, MasteryReport, MessageCount, Metrics,
-    NetBytes, NetReport, ObjectPlaced, OutboxCounts, PendingLogin, ProfileResetReport,
+    NameMatches, NetBytes, NetReport, ObjectPlaced, OutboxCounts, PendingLogin, ProfileResetReport,
     ProtectedArea, PuppetStatus, ServerStatus, TelemetryReport, WorldAssignment,
     WorldProtectionReport, WorldPvpReport, WorldRegenReport, WorldResetReport, WorldSummary,
     WorldTravel, ZoneReport,
@@ -849,9 +849,15 @@ pub(crate) fn auth_status(
     } else {
         format!(" ({} switched by an admin)", status.switched.join(", "))
     };
+    let place = match (status.signup.as_str(), status.web_signup) {
+        ("off", _) => "",
+        ("open", true) => " on the web page",
+        (_, true) => " in game or on the web page",
+        (_, false) => " in game",
+    };
     writeln!(
         out,
-        "auth {}: sign-up {}, approval {}{switched}; key exchange {}\n{} login(s), {} waiting \
+        "auth {}: sign-up {}{place}, approval {}{switched}; key exchange {}\n{} login(s), {} waiting \
          for approval, {} live ticket(s)",
         status.mode,
         status.signup,
@@ -931,6 +937,84 @@ pub(crate) fn codes(
         ]);
     }
     table.write(out)
+}
+
+/// `api status`, `api on`, `api off`.
+pub(crate) fn api_status(
+    out: &mut dyn Write,
+    status: &libretrv_admin::ApiStatus,
+) -> io::Result<()> {
+    writeln!(
+        out,
+        "API {}{} at {}",
+        if status.on { "on" } else { "off" },
+        if status.switched {
+            " (an admin switched it over trvd.yaml's api.enabled)"
+        } else {
+            ""
+        },
+        clean(status.address.as_deref().unwrap_or("/api of listen.auth")),
+    )?;
+    let mut table = Table::new(["PART", "STATE", "FOR", "WHAT IT GIVES"]);
+    for part in &status.parts {
+        table.row([
+            part.name.clone(),
+            if part.on { "on" } else { "off" }.to_owned(),
+            if part.scope { "allowed apps" } else { "anyone" }.to_owned(),
+            part.text.clone(),
+        ]);
+    }
+    table.write(out)?;
+    writeln!(out)?;
+    api_apps(out, &status.apps)
+}
+
+/// The apps of `api status`, or one of them.
+pub(crate) fn api_apps(out: &mut dyn Write, apps: &[libretrv_admin::ApiApp]) -> io::Result<()> {
+    if apps.is_empty() {
+        return writeln!(out, "no apps");
+    }
+    let mut table = Table::new([
+        "ID",
+        "NAME",
+        "CLIENT ID",
+        "STATE",
+        "PLAYERS",
+        "LIMIT",
+        "SCOPES",
+    ])
+    .right_aligned(&[0, 4]);
+    for app in apps {
+        table.row([
+            app.id.to_string(),
+            app.name.clone(),
+            app.client_id.clone(),
+            if app.on { "on" } else { "off" }.to_owned(),
+            app.players.to_string(),
+            app.per_minute
+                .map_or_else(|| "usual".to_owned(), |limit| format!("{limit}/min")),
+            app.scopes.join(" "),
+        ]);
+    }
+    table.write(out)
+}
+
+/// `api add`, `api secret`.
+pub(crate) fn api_app_issued(
+    out: &mut dyn Write,
+    issued: &libretrv_admin::ApiAppIssued,
+) -> io::Result<()> {
+    writeln!(
+        out,
+        "app {}, {}\n  client_id      {}",
+        issued.app.id,
+        clean(&issued.app.name),
+        clean(&issued.app.client_id),
+    )?;
+    match &issued.secret {
+        Some(secret) => writeln!(out, "  client_secret  {}\n(shown this once)", clean(secret)),
+        None => writeln!(out, "  no secret: a public app"),
+    }
 }
 
 /// `auth sessions`.
@@ -1987,6 +2071,23 @@ pub(crate) fn item_matches(out: &mut dyn Write, found: &ItemMatches) -> io::Resu
     Ok(())
 }
 
+/// `names`.
+pub(crate) fn name_matches(out: &mut dyn Write, found: &NameMatches) -> io::Result<()> {
+    if found.names.is_empty() {
+        return writeln!(out, "no name matches");
+    }
+    let mut table = Table::new(["NAME", "TEXT"]);
+    for found in &found.names {
+        table.row([found.name.clone(), or_dash(found.text.as_deref())]);
+    }
+    table.write(out)?;
+    let shown = found.names.len();
+    if usize::try_from(found.total).unwrap_or(usize::MAX) > shown {
+        writeln!(out, "{shown} of {} matches shown", found.total)?;
+    }
+    Ok(())
+}
+
 /// The numbered list of items to choose from; `more` when there were more than it lists.
 pub(crate) fn item_choices(
     out: &mut dyn Write,
@@ -2292,7 +2393,7 @@ pub(crate) fn announced(
     writeln!(out, "the line went to {} player(s)", announced.players)
 }
 
-/// `server state`, `lock`, `unlock`, `motd` and `shutdown`.
+/// `server state`, `lock`, `unlock`, `motd`, `notice` and `shutdown`.
 pub(crate) fn server_state(
     out: &mut dyn Write,
     state: &libretrv_admin::results::ServerState,
@@ -2306,6 +2407,19 @@ pub(crate) fn server_state(
     match &state.motd {
         Some(motd) => writeln!(out, "message of the day: {}", clean(motd))?,
         None => writeln!(out, "message of the day: none")?,
+    }
+    match &state.notice {
+        Some(notice) => {
+            let lines: Vec<String> = notice.lines().map(clean).collect();
+            writeln!(out, "account site notice: {}", lines.join("\n  "))?;
+        }
+        None => writeln!(out, "account site notice: none")?,
+    }
+    if let Some(banner) = &state.banner {
+        writeln!(out, "launcher banner: {}", clean(banner))?;
+    }
+    if let Some(link) = &state.banner_link {
+        writeln!(out, "launcher banner opens: {}", clean(link))?;
     }
     match &state.shutdown {
         Some(shutdown) => {
@@ -2392,6 +2506,37 @@ pub(crate) fn backup(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auth_status_says_where_players_sign_up() {
+        for (mode, web_signup, line) in [
+            ("open", true, "sign-up open on the web page, approval off;"),
+            ("open", false, "sign-up open in game, approval off;"),
+            (
+                "invite",
+                true,
+                "sign-up invite in game or on the web page, approval off;",
+            ),
+            ("invite", false, "sign-up invite in game, approval off;"),
+            ("off", true, "sign-up off, approval off;"),
+        ] {
+            let status = libretrv_admin::results::AuthStatus {
+                mode: "libre".into(),
+                signup: mode.into(),
+                approval: false,
+                web_signup,
+                switched: Vec::new(),
+                key_exchange: "off".into(),
+                logins: 0,
+                awaiting: 0,
+                live_tickets: 0,
+            };
+            let mut out = Vec::new();
+            auth_status(&mut out, &status).unwrap();
+            let out = String::from_utf8(out).unwrap();
+            assert!(out.contains(line), "{out}");
+        }
+    }
 
     #[test]
     fn item_reports_list_their_slots() {
