@@ -121,9 +121,9 @@ pub(crate) struct Sim {
     /// The reels that landed a catch, which the registry draws and drops
     /// ([`crate::fishing::Landed`]).
     pub(crate) catches: Vec<crate::fishing::Landed>,
-    /// The catches each fished pool cell holds before it empties, drawn at its first; never saved
-    /// ([`crate::fishing::PoolLeft`]).
-    pub(crate) pools: BTreeMap<crate::geom::BlockPos, crate::fishing::PoolLeft>,
+    /// The bodies of the pool cells somebody fished in, which count what was caught; never saved
+    /// (`Instance::fish_pool`).
+    pub(crate) pools: crate::minigame::SetBodies,
     /// Its holders' fuel pools ([`crate::fuel`]).
     pub(crate) fuel: crate::fuel::Fuel,
     /// The A* pops its brains' walks take a tick ([`crate::walks::Budget`]).
@@ -194,7 +194,7 @@ impl Sim {
             nets: Vec::new(),
             town_portals: Vec::new(),
             catches: Vec::new(),
-            pools: BTreeMap::new(),
+            pools: crate::minigame::SetBodies::default(),
             fuel: crate::fuel::Fuel::default(),
             walks,
             taken: BTreeMap::new(),
