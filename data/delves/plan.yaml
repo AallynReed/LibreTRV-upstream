@@ -86,8 +86,10 @@ dark_mods:
     20: {antumbral: 0.33, tenebrous: 0.67, kinds: [delveTenebrous, delveTenebrous2, delveTenebrous3]}
 
 # Dark, stat 40, by zone level (seen at 11, 12, 13 and 20; `step_above` a level between), and each grade's own where
-# seen, else `step` from it.
+# seen, else `step` from it. `apply` off, only the tags are sent: no Dark reaches the creatures' stats, so players without
+# Light deal as much as anywhere. On, one without Light deals 37 % at level 11, 14 % at 12 and 5 % at 13.
 dark:
+  apply: false
   from_level: 11
   pre_tag: delvePreDark
   tag: delveDark

@@ -1371,6 +1371,8 @@ impl DarkMods {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Dark {
+    /// Whether a birth's Dark is sent and set (stat 40); else only its tag is, and its value kept.
+    pub apply: bool,
     pub from_level: u32,
     pub pre_tag: String,
     pub tag: String,
