@@ -3,6 +3,7 @@
 //! and reads the player's own data (`crate::web::api`); trvd keeps the token's digest alone.
 
 use std::net::IpAddr;
+use std::path::Path;
 use std::sync::Arc;
 
 use libretrv_admin::http::Response;
@@ -46,6 +47,10 @@ impl Details {
         let (login, game) = kit::addresses(config).ok()?;
         let key = config.auth.secrets_dir.join(kit::KX_PUBLIC_FILE);
         let exchange = config.auth.key_exchange != KeyExchangeMode::Off;
+        let mut client = config.launcher.client.clone();
+        if let Some(served) = client.as_mut().filter(|client| client.folder.is_some()) {
+            served.files = Some(format!("{login}/client"));
+        }
         Some(Self {
             name: config.launcher.name.clone(),
             login,
@@ -54,9 +59,16 @@ impl Details {
                 .then(|| std::fs::read_to_string(key).ok())
                 .flatten(),
             files: config.launcher.files.clone(),
-            client: config.launcher.client.clone(),
+            client,
             build: build.to_owned(),
         })
+    }
+}
+
+impl Details {
+    /// The folder of the client that trvd serves itself.
+    pub(super) fn client_folder(&self) -> Option<&Path> {
+        self.client.as_ref()?.folder.as_deref()
     }
 }
 
@@ -254,6 +266,10 @@ mod tests {
             (&served["client_files"], &served["client_key"]),
             (&files, &json!(key))
         );
+        let own = format!("{auth}{client}    folder: /srv/client\n    key: {key}\n");
+        let own = details(&own).unwrap();
+        assert_eq!(own["client_files"], "https://login.example.org/client");
+        assert!(!own.to_string().contains("/srv/"), "{own}");
         assert_eq!(details(""), None, "no public address");
         assert_eq!(details(&format!("{auth}  mode: glyph\n")), None);
     }

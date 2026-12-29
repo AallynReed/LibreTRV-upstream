@@ -46,6 +46,7 @@ time = { version = "0.3", features = ["formatting", "parsing", "macros"] }
 zeroize = "1"
 roxmltree = "0.21"
 sha2 = "0.11"
+ed25519-dalek = { version = "3.0.0", default-features = false }
 hex = "0.4"
 
 # trvd's own accounts (auth.mode libre): password hashes, signed tickets, the key exchange

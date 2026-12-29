@@ -7,7 +7,8 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use clap::Parser;
-use libretrvd::cli::{AuthCommand, Cli, Command};
+use libretrvd::cli::{AuthCommand, Cli, ClientCommand, Command};
+use libretrvd::client_release;
 use libretrvd::notify::StartGrace;
 use libretrvd::{Config, Notifier, ServerBuilder, SystemdNotifier, logging, startup};
 use tracing::{error, info, warn};
@@ -40,6 +41,7 @@ fn main() -> ExitCode {
                 AuthCommand::Kit { out } => libretrvd::write_launch_kit(&config, out, &mut stdout),
             }
         }
+        Some(Command::Client(command)) => client(command),
         None => return run(&cli),
     };
     if done {
@@ -47,6 +49,21 @@ fn main() -> ExitCode {
     } else {
         ExitCode::from(EXIT_FAILURE)
     }
+}
+
+fn client(command: &ClientCommand) -> bool {
+    let done = match command {
+        ClientCommand::Install { from, into, key } => client_release::install(from, into, key),
+        ClientCommand::Newest => {
+            let answer = std::io::read_to_string(std::io::stdin()).unwrap_or_default();
+            client_release::newest(&answer).map(|(version, tar)| format!("{version}\n{tar}"))
+        }
+    };
+    match done {
+        Ok(ref said) => println!("{said}"),
+        Err(ref error) => eprintln!("trvd: {error}"),
+    }
+    done.is_ok()
 }
 
 fn run(cli: &Cli) -> ExitCode {

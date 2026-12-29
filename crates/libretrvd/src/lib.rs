@@ -8,6 +8,7 @@ pub(crate) mod chat;
 pub(crate) mod chat_moderation;
 pub(crate) mod chat_spam;
 pub mod cli;
+pub mod client_release;
 pub(crate) mod club_hq;
 pub(crate) mod clubs;
 pub mod config;

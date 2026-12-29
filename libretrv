@@ -6,6 +6,7 @@
 #   ./libretrv ctl ARGS...      trvctl on this server's admin socket
 #   ./libretrv proxy ADDRESS    the files for a separate proxy server holding the public address
 #   ./libretrv service          run the server as a systemd user unit instead
+#   ./libretrv client           fetch the client that players start, for the launcher
 #
 # Everything lands in ./server (--data DIR or LIBRETRV_DATA puts it elsewhere). git ignores that
 # folder: the game files and content files never go into the repository.
@@ -53,6 +54,10 @@ usage: ./libretrv [--data DIR] COMMAND ...
                       --new-keys      make new WireGuard keys for both ends
                       --off           serve without the proxy again
   service           run the server as a systemd user unit (`service --remove` undoes it)
+  client            fetch the newest release of the client that players start (OpenTRV) and
+                    serve it to the launcher; asks once for what it needs
+                      --auto          look for a new release every hour (`--auto off` ends it)
+                      --off           serve no client again
   build             only build trvd and trvctl
 
 The server folder is ./server unless --data DIR or LIBRETRV_DATA names another.
@@ -679,6 +684,17 @@ EOF
   # Every connection re-keyed with the kit's server.pem.
   key_exchange: require
 EOF
+	[[ -n $(state_get client_key) ]] || return 0
+	cat <<EOF
+
+launcher:
+  # The client that players start with the launcher, fetched by ./libretrv client and served at
+  # auth.public_url/client. Its releases are signed with this key.
+  client:
+    program: opentrv.exe
+    folder: $(yq "$DATA/client")
+    key: "$(state_get client_key)"
+EOF
 }
 
 # The changed lines between two configurations, indented.
@@ -916,6 +932,142 @@ EOF
 	fi
 }
 
+# client: the newest release of the client that players start, from the private repository that
+# builds it. trvd holds it against its key and serves it (launcher.client); the launcher does the
+# same again.
+
+CLIENT_REPO=${LIBRETRV_CLIENT_REPO:-RickSteadX/LibreTRV-client}
+CLIENT_API=https://api.github.com
+
+# ask QUESTION: one line typed or pasted, not shown.
+ask() {
+	local answer
+	[[ -t 0 ]] || die "$1: run $(self_cmd) client in a terminal once"
+	read -rsp "$1: " answer
+	printf '\n' >&2
+	printf '%s' "${answer//[[:space:]]/}"
+}
+
+# github ACCEPT URL ARG...: curl with the token, which no process list shows.
+github() {
+	local accept=$1 url=$2
+	shift 2
+	curl -sSfL --proto '=https' --retry 2 -H "Accept: $accept" -H 'User-Agent: libretrv' \
+		-H @<(printf 'Authorization: Bearer %s' "$(<"$DATA/client.token")") "$@" -- "$url"
+}
+
+client_timer() { # on|off
+	local dir=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
+	command -v systemctl >/dev/null || die "systemctl not found: --auto needs systemd (or a cron job for $(self_cmd) client)"
+	if [[ $1 == off ]]; then
+		systemctl --user disable --now libretrv-client.timer 2>/dev/null || true
+		rm -f -- "$dir/libretrv-client.timer" "$dir/libretrv-client.service"
+		systemctl --user daemon-reload
+		say "no longer looking for new releases by itself"
+		return 0
+	fi
+	mkdir -p -- "$dir"
+	cat >"$dir/libretrv-client.service" <<EOF
+# Fetches the newest client for the launcher, written by ./libretrv client --auto.
+[Unit]
+Description=LibreTRV: fetch the newest client
+
+[Service]
+Type=oneshot
+ExecStart=$(unit_quote "$REPO/libretrv") --data $(unit_quote "$DATA") client
+EOF
+	cat >"$dir/libretrv-client.timer" <<'EOF'
+# Written by ./libretrv client --auto.
+[Unit]
+Description=LibreTRV: look for a new client every hour
+
+[Timer]
+OnActiveSec=5min
+OnUnitActiveSec=1h
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target
+EOF
+	chmod 0644 -- "$dir/libretrv-client.service" "$dir/libretrv-client.timer"
+	systemctl --user daemon-reload
+	systemctl --user enable --now libretrv-client.timer
+	say "looks for a new release every hour from now on ($(self_cmd) client --auto off ends it)"
+}
+
+cmd_client() {
+	local auto='' key token answer newest version url stage held first=0
+	while (($#)); do
+		case $1 in
+		--auto)
+			auto=on
+			if [[ ${2-} == off ]]; then auto=off && shift; fi
+			;;
+		--off)
+			data_dir
+			state_set client_key ''
+			rm -f -- "$DATA/client.token"
+			say "no client is served after the next start of $(self_cmd) run"
+			return 0
+			;;
+		--data) set_data "${2-}" && shift ;;
+		--data=*) set_data "${1#*=}" ;;
+		*) die "client: unknown argument $1" ;;
+		esac
+		shift
+	done
+	data_dir
+	set_config_paths
+	if [[ $auto == off ]]; then
+		client_timer off
+		return 0
+	fi
+	[[ -x $TRVD ]] || die "trvd is not built: $(self_cmd) build"
+	command -v curl >/dev/null || die "curl is missing: install it"
+	key=$(state_get client_key)
+	if [[ -z $key ]]; then
+		key=$(ask "The public key of the releases (64 letters and digits)")
+		key=${key,,}
+		[[ $key =~ ^[0-9a-f]{64}$ ]] || die "that is not a public key: 64 of the digits 0-9 and a-f"
+		first=1
+	fi
+	if [[ ! -s $DATA/client.token ]]; then
+		token=$(ask "The GitHub token that reads $CLIENT_REPO (github_pat_...)")
+		[[ $token =~ ^[A-Za-z0-9_]{20,}$ ]] || die "that is not a GitHub token"
+		printf '%s' "$token" >"$DATA/client.token"
+	fi
+	if ! answer=$(github application/vnd.github+json "$CLIENT_API/repos/$CLIENT_REPO/releases/latest"); then
+		((first == 0)) || rm -f -- "$DATA/client.token"
+		die "GitHub gives no release of $CLIENT_REPO: there is none yet, or the token is wrong or has ended (to give another: rm $(show "$DATA/client.token"), then this again)"
+	fi
+	newest=$("$TRVD" client newest <<<"$answer") || die "the newest release of $CLIENT_REPO holds no client"
+	version=${newest%%$'\n'*} url=${newest#*$'\n'}
+	if [[ $(state_get client_version) == "$version" && -f $DATA/client/client-linux-x86_64.json ]]; then
+		say "players have the newest client already: $version"
+	else
+		stage=$(mktemp -d "$DATA/.client.XXXXXX")
+		# shellcheck disable=SC2064 # the folder of now
+		trap "rm -rf -- '$stage'" EXIT
+		say "fetching the client $version ..."
+		github application/octet-stream "$url" --max-filesize 2000000000 -o "$stage/client.tar" ||
+			die "the client could not be fetched; try again"
+		mkdir -- "$stage/files"
+		tar -xf "$stage/client.tar" -C "$stage/files" --no-same-owner --no-same-permissions ||
+			die "the client's archive does not unpack"
+		held=$("$TRVD" client install --from "$stage/files" --into "$DATA/client" --key "$key") ||
+			die "the client $version was not taken: players keep what they have"
+		[[ $held == "$version" ]] || warn "the release $version holds the client $held"
+		state_set client_version "$version"
+		say "players get the client $held now"
+	fi
+	if ((first)); then
+		state_set client_key "$key"
+		say "stop the server and start it again once, so that it tells the launcher: $(self_cmd) run"
+		say "it puts launcher.client into $(show "$CONFIG"), or says what to add if you edited that file"
+	fi
+	[[ -z $auto ]] || client_timer on
+}
+
 # proxy: everything for a separate server that holds the players' public address, as the potato
 # runbook's VPS does (docs/runbooks/potato.md): a WireGuard tunnel, TCP 6560 and 37001-37999
 # forwarded through it by destination NAT without masquerade, so trvd sees each player's own
@@ -1123,6 +1275,7 @@ main() {
 	ctl) cmd_ctl "$@" ;;
 	service) cmd_service "$@" ;;
 	proxy) cmd_proxy "$@" ;;
+	client) cmd_client "$@" ;;
 	build)
 		(($# == 0)) || die "build takes no arguments"
 		build

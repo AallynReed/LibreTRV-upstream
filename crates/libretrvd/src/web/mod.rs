@@ -2,6 +2,7 @@
 //! Caddy or `tailscale serve`.
 
 pub(crate) mod api;
+mod client;
 mod form;
 pub(crate) mod launcher;
 mod page;
@@ -15,7 +16,7 @@ use libretrv_admin::http::{self, Method, Request, Response};
 use libretrv_store::auth::{Login, SignedUp};
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
 use tracing::{debug, info, warn};
 use zeroize::Zeroizing;
@@ -49,6 +50,7 @@ struct Web {
     tokens: PerAddress,
     hashing: Semaphore,
     api: api::Api,
+    downloads: client::Downloads,
 }
 
 /// Serves `listener` until trvd shuts down.
@@ -59,6 +61,7 @@ pub(crate) fn serve(shared: &Arc<Shared>, listener: TcpListener) {
         tokens: PerAddress::new(Duration::from_secs(60), TOKENS_PER_MINUTE),
         hashing: Semaphore::new(HASHING),
         api: api::Api::default(),
+        downloads: client::Downloads::default(),
     });
     let connections = Arc::new(Semaphore::new(CONNECTIONS));
     let task_shared = Arc::clone(shared);
@@ -85,8 +88,7 @@ pub(crate) fn serve(shared: &Arc<Shared>, listener: TcpListener) {
                     }
                     let (shared, web) = (Arc::clone(&shared), Arc::clone(&web));
                     shared.tracker.clone().spawn(async move {
-                        answer(&shared, &web, stream, peer).await;
-                        drop(permit);
+                        answer(&shared, &web, stream, peer, permit).await;
                     });
                 }
                 Err(error) => {
@@ -99,13 +101,29 @@ pub(crate) fn serve(shared: &Arc<Shared>, listener: TcpListener) {
     });
 }
 
-async fn answer(shared: &Arc<Shared>, web: &Web, mut stream: TcpStream, peer: SocketAddr) {
+/// `permit` is one of [`CONNECTIONS`]; a download gives it back, so that players can sign in
+/// while others fetch the client.
+async fn answer(
+    shared: &Arc<Shared>,
+    web: &Web,
+    mut stream: TcpStream,
+    peer: SocketAddr,
+    permit: OwnedSemaphorePermit,
+) {
     let response = match http::read_request(&mut stream).await {
         Ok(request) => {
             let client = client_address(peer.ip(), &request, &shared.auth.trusted_proxies);
             // Behind a proxy only now is it known who asks.
             if shared.moderation.denies(client) {
                 debug!("login endpoint: the address is denied");
+                return;
+            }
+            let folder = (shared.launcher.as_ref()).and_then(|launcher| launcher.client_folder());
+            if let Some((folder, asked)) = folder.zip(client::asked(&request.path)) {
+                drop(permit);
+                let asked = (&request, asked);
+                client::answer(&web.downloads, folder, client, asked, &mut stream).await;
+                let _ = stream.shutdown().await;
                 return;
             }
             let response = route(shared, web, client, &request).await;

@@ -126,15 +126,19 @@ pub struct ClientConfig {
     /// Its program by the name on Windows, `opentrv.exe`; elsewhere the same without `.exe`.
     #[serde(rename(serialize = "client"))]
     pub program: String,
-    /// The `https://` address the launcher takes it from, without a trailing `/`; `None`: it is
-    /// among the game's files.
+    /// The folder of its releases, which trvd serves at `auth.public_url/client`
+    /// (`./libretrv client` fetches them).
+    #[serde(default, skip_serializing)]
+    pub folder: Option<PathBuf>,
+    /// The `https://` address the launcher takes it from instead, without a trailing `/`. With
+    /// neither it is among the game's files.
     #[serde(default)]
     #[serde(
         rename(serialize = "client_files"),
         skip_serializing_if = "Option::is_none"
     )]
     pub files: Option<String>,
-    /// The public key that its releases are signed with, as hex; needed with `files`.
+    /// The public key that its releases are signed with, as hex; needed with either.
     #[serde(default)]
     #[serde(
         rename(serialize = "client_key"),
@@ -1450,10 +1454,15 @@ impl Config {
                 issues.push("launcher.client.files", why);
             }
             let is_key = |key: &str| key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit());
-            if client.files.is_some() != client.key.is_some()
+            if client.files.is_some() && client.folder.is_some() {
+                let why = "is served by trvd: leave launcher.client.files out";
+                issues.push("launcher.client.folder", why);
+            }
+            if (client.files.is_some() || client.folder.is_some()) != client.key.is_some()
                 || client.key.as_deref().is_some_and(|key| !is_key(key))
             {
-                let why = "must be the 64 hex digits of the releases' public key, with files and only then";
+                let why = "must be the 64 hex digits of the releases' public key, with folder or \
+                           files and only then";
                 issues.push("launcher.client.key", why);
             }
         }

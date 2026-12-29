@@ -53,6 +53,7 @@ rustix.workspace = true
 argon2.workspace = true
 hmac.workspace = true
 sha2.workspace = true
+ed25519-dalek.workspace = true
 base64ct.workspace = true
 hex.workspace = true
 # The client's key exchange ([KeyExchange] PublicKeyFile, crate::kx): an RSA key and its decryption.
