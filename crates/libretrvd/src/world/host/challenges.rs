@@ -551,9 +551,10 @@ impl WorldHost {
 
     /// `session`'s player scores `points` in `run` in a world of zone level `tier` at `wall`, times
     /// [`Schedule::bonus_factor`] in one of its bonus classes (`FUN_1406369b0`). This counts when
-    /// it plays the run, its status is not done and its level counts at the tier (`FUN_140635940`),
+    /// it plays the run, its status is not done and its level counts at the tier (`FUN_140635940`;
+    /// a Rampage's at any: its third was reached in an Uber 3 world),
     /// as [`WorldHost::progress`] gains it.
-    fn score_challenge(
+    pub(super) fn score_challenge(
         &mut self,
         store: &mut Store,
         session: SessionId,
@@ -583,7 +584,9 @@ impl WorldHost {
         };
         let level = challenger.statuses[at].level;
         let open = usize::try_from(level - 1).is_ok_and(|index| index < challenge.levels.len());
-        if !open || !self.schedule.gate_ok(level, tier) {
+        let gated =
+            self.schedule.rampage(&run.key).is_none() && !self.schedule.gate_ok(level, tier);
+        if !open || gated {
             return;
         }
         let bonus = class.is_some_and(|class| challenger.bonus.contains(&class));
@@ -732,6 +735,8 @@ impl WorldHost {
         let content = Arc::clone(self.registry.content());
         let member = self.members.get(&session)?;
         let (account, own, patron) = (member.account, member.entity.0, member.patron.is_some());
+        let levels = content.challenges.get(key)?.levels.len();
+        let done = usize::try_from(after.statuses[at].level).is_ok_and(|level| level > levels);
         let daily = content.challenges.daily_claim(key).to_owned();
         let daily = content.claims.get(&daily).is_some().then_some(daily);
         let (mut keys, mut events) = (Vec::new(), Vec::new());
@@ -780,6 +785,9 @@ impl WorldHost {
         }
         for _ in tiers {
             self.count_challenge(session);
+        }
+        if done && self.schedule.rampage(key).is_some() {
+            self.count_rampage(session);
         }
         self.deliver_doubled(session, frame, gave.doubled.into_iter().collect());
         Some(after)
