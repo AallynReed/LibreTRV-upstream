@@ -172,7 +172,10 @@ pub use moderation::{
 pub use objects::{
     MAX_OBJECT_PATH, NewObject, OBJECT_ROTATIONS, OBJECT_TILTS, PlacedObject, PlacedObjects,
 };
-pub use operations::{ERASE_ACTION, EraseReport, GIFT_ALL_ACTION, RESTORE_ACTION, RestoreReport};
+pub use operations::{
+    ERASE_ACTION, EraseReport, Everyone, GIFT_ALL_ACTION, RESET_EVERYONE_ACTION, RESTORE_ACTION,
+    RestoreReport,
+};
 pub use profile::{
     BADGE_COLLECTION, CLASS_COLLECTION, Character, CollectionEntry, InventoryItem, MarkerWork,
     Profile, ProfileMeta, ProfileSnapshot, Profiles, RECIPE_COLLECTION, RESET_ACTION, ResetReport,
