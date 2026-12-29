@@ -513,6 +513,14 @@ launcher:
   # The host of the game's files (docs/server.md of the launcher), without a trailing /. Absent, the
   # launcher takes a folder that has them.
   # files: https://files.example.org
+  # The client that players start instead of the game's own: its program by the name on Windows.
+  # With files and key the launcher takes it from there, for Windows and Linux, and checks that its
+  # releases are signed with that key (OpenTRV's docs/releasing.md prints it). Without them it is
+  # among the game's files.
+  # client:
+  #   program: opentrv.exe
+  #   files: https://files.example.org/opentrv
+  #   key: 0000000000000000000000000000000000000000000000000000000000000000
 
 # The HTTP API at auth.public_url/api/v1/ (docs/api.md): the server's data as JSON, for a dashboard or
 # another program.
@@ -521,3 +529,6 @@ api:
   # Parts that stay off while it is on: status, boards, players, market, clubs, winners, events, or me
   # (a signed-in player's own data).
   off: []
+  # The sites of your own whose pages may sign a player in: https://dashboard.example.org. The
+  # launcher needs none.
+  sites: []

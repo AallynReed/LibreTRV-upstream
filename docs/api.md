@@ -40,7 +40,14 @@ in `winners`, since trvd keeps their members' places and not the club's.
 Post `username`, `password` and `keep=1` to `/launcher/signin`. The answer has a `token`, which ends 30 days after its
 last use, when the password changes or when an admin revokes the account's tickets. Send it as `Authorization: Bearer`.
 
-The token signs in to the game too, so ask for a password only on a site that you run yourself.
+The token signs in to the game too. So a browser gives the answer only to pages of the sites in `api.sites`; list there
+what you run yourself:
+
+```yaml
+api:
+  enabled: true
+  sites: [https://dashboard.example.org]
+```
 
 | Address | What it gives |
 |---|---|
@@ -62,7 +69,7 @@ These answer whether the API is on or off.
 
 | Address | What it does |
 |---|---|
-| `GET /launcher.json` | The server's name and addresses, for `auth.public_url`, and `launcher` in `trvd.yaml` |
+| `GET /launcher.json` | The server's name, addresses and client, for `auth.public_url`, and `launcher` in `trvd.yaml` |
 | `POST /launcher/signin` | Takes `username` and `password`, and gives the game's `ticket`; with `keep=1` a `token` too |
 | `POST /launcher/resume` | Takes a `token` and gives another ticket. A refusal that ends the token has `X-LibreTRV-Ended` |
 | `POST /launcher/signout` | Forgets a `token` |
@@ -70,8 +77,9 @@ These answer whether the API is on or off.
 ## Limits
 
 An address may ask 60 times a minute, 20 of them searches for players, and a player's own data 120 times a minute. Past
-a limit the answer is 429 with `Retry-After`. Answers with a player's own data say how it stands: `RateLimit-Limit`,
+a limit the answer is 429 with `Retry-After`. `/launcher/resume` and `/launcher/signout` take 30 a minute together, and
+`/launcher/signin` 5 wrong passwords. Answers with a player's own data say how it stands: `RateLimit-Limit`,
 `RateLimit-Remaining` and `RateLimit-Reset`.
 
 An error is JSON with `error`, a word for programs, and `message`, a sentence. The launcher's addresses answer an error
-with plain text. Pages of any site may call them all.
+with plain text. Pages of any site may call `/api/v1/` and `/launcher.json`, those of `api.sites` the sign-in too.

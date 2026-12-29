@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use ipnet::{IpNet, Ipv4Net, Ipv6Net};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 pub use crate::world::tables::ContentSource;
 
@@ -80,6 +80,8 @@ pub struct ApiConfig {
     pub enabled: bool,
     /// The parts that do not.
     pub off: Vec<ApiPart>,
+    /// The sites (`https://host`) whose pages may sign a player in, beside the launcher.
+    pub sites: Vec<String>,
 }
 
 /// A part of the HTTP API that is off alone.
@@ -113,6 +115,48 @@ pub struct LauncherConfig {
     /// The `https://` address of the game's files, without a trailing `/`; `None`:
     /// the player chooses a folder that has them.
     pub files: Option<String>,
+    /// The client that players start; `None`: the game's own.
+    pub client: Option<ClientConfig>,
+}
+
+/// `launcher.client`: another client than the game's own, as `/launcher.json` says it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClientConfig {
+    /// Its program by the name on Windows, `opentrv.exe`; elsewhere the same without `.exe`.
+    #[serde(rename(serialize = "client"))]
+    pub program: String,
+    /// The `https://` address the launcher takes it from, without a trailing `/`; `None`: it is
+    /// among the game's files.
+    #[serde(default)]
+    #[serde(
+        rename(serialize = "client_files"),
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub files: Option<String>,
+    /// The public key that its releases are signed with, as hex; needed with `files`.
+    #[serde(default)]
+    #[serde(
+        rename(serialize = "client_key"),
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub key: Option<String>,
+}
+
+impl ClientConfig {
+    /// Whether `program` is one that the launcher starts: a file right in a folder.
+    fn names_a_program(&self) -> bool {
+        let plain = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
+        let stem = self.program.strip_suffix(".exe").unwrap_or_default();
+        (1..=60).contains(&stem.len()) && !stem.starts_with('.') && stem.chars().all(plain)
+    }
+}
+
+/// Whether `address` is an `https://` one that paths can follow.
+fn serves_files(address: &str) -> bool {
+    address.starts_with("https://")
+        && !address.ends_with('/')
+        && !address.contains(|c: char| c.is_whitespace() || c.is_control())
 }
 
 impl Default for LauncherConfig {
@@ -120,6 +164,7 @@ impl Default for LauncherConfig {
         Self {
             name: "LibreTRV".to_owned(),
             files: None,
+            client: None,
         }
     }
 }
@@ -1391,13 +1436,33 @@ impl Config {
         if name.is_empty() || name.chars().count() > 40 || name.chars().any(char::is_control) {
             issues.push("launcher.name", "must be 1 to 40 characters on one line");
         }
-        if let Some(files) = &self.launcher.files
-            && (!files.starts_with("https://")
-                || files.ends_with('/')
-                || files.contains(|c: char| c.is_whitespace() || c.is_control()))
-        {
-            let why = "must start with https:// and have no spaces and no / at its end";
+        let why = "must start with https:// and have no spaces and no / at its end";
+        if (self.launcher.files.as_deref()).is_some_and(|files| !serves_files(files)) {
             issues.push("launcher.files", why);
+        }
+        if let Some(client) = &self.launcher.client {
+            if !client.names_a_program() {
+                let why =
+                    "must be a program's name on Windows, such as opentrv.exe, without a folder";
+                issues.push("launcher.client.program", why);
+            }
+            if (client.files.as_deref()).is_some_and(|files| !serves_files(files)) {
+                issues.push("launcher.client.files", why);
+            }
+            let is_key = |key: &str| key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit());
+            if client.files.is_some() != client.key.is_some()
+                || client.key.as_deref().is_some_and(|key| !is_key(key))
+            {
+                let why = "must be the 64 hex digits of the releases' public key, with files and only then";
+                issues.push("launcher.client.key", why);
+            }
+        }
+        for (index, site) in self.api.sites.iter().enumerate() {
+            let host = site.strip_prefix("https://").unwrap_or_default();
+            if host.is_empty() || !serves_files(site) || host.contains(['/', '*']) {
+                let why = "must be a site as a browser names it, https://host, without a path";
+                issues.push(format!("api.sites[{index}]"), why);
+            }
         }
         for (index, addr) in self.listen.metrics.iter().enumerate() {
             let key = format!("listen.metrics[{index}]");

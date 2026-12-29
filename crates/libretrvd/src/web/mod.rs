@@ -33,6 +33,9 @@ pub(crate) const FAILURES_PER_MINUTE: usize = 5;
 /// Sign-ups an address may post in an hour.
 pub(crate) const SIGN_UPS_PER_HOUR: usize = 10;
 
+/// Kept sign-ins an address may use or end in a minute.
+const TOKENS_PER_MINUTE: usize = 30;
+
 /// argon2 hashes at once.
 const HASHING: usize = 2;
 
@@ -43,6 +46,7 @@ const CONNECTIONS: usize = 64;
 struct Web {
     failures: PerAddress,
     sign_ups: PerAddress,
+    tokens: PerAddress,
     hashing: Semaphore,
     api: api::Api,
 }
@@ -52,6 +56,7 @@ pub(crate) fn serve(shared: &Arc<Shared>, listener: TcpListener) {
     let web = Arc::new(Web {
         failures: PerAddress::new(Duration::from_secs(60), FAILURES_PER_MINUTE),
         sign_ups: PerAddress::new(Duration::from_secs(3600), SIGN_UPS_PER_HOUR),
+        tokens: PerAddress::new(Duration::from_secs(60), TOKENS_PER_MINUTE),
         hashing: Semaphore::new(HASHING),
         api: api::Api::default(),
     });
@@ -98,6 +103,11 @@ async fn answer(shared: &Arc<Shared>, web: &Web, mut stream: TcpStream, peer: So
     let response = match http::read_request(&mut stream).await {
         Ok(request) => {
             let client = client_address(peer.ip(), &request, &shared.auth.trusted_proxies);
+            // Behind a proxy only now is it known who asks.
+            if shared.moderation.denies(client) {
+                debug!("login endpoint: the address is denied");
+                return;
+            }
             let response = route(shared, web, client, &request).await;
             debug!(path = %request.path, status = response.status, "login endpoint");
             response
@@ -135,14 +145,15 @@ async fn route(shared: &Arc<Shared>, web: &Web, client: IpAddr, request: &Reques
     let form = shared.auth.web_signup.then_some(rules);
     match (request.method, request.path.as_str()) {
         (Method::Get, "/launcher.json") => for_any_site(launcher::details(shared)),
-        (Method::Post, "/launcher/signin") => {
-            for_any_site(launcher::sign_in(shared, web, client, &Form::parse(&request.body)).await)
-        }
-        (Method::Post, "/launcher/resume") => {
-            for_any_site(launcher::resume(shared, client, &Form::parse(&request.body)).await)
-        }
-        (Method::Post, "/launcher/signout") => {
-            for_any_site(launcher::sign_out(shared, &Form::parse(&request.body)).await)
+        (Method::Post, path @ ("/launcher/signin" | "/launcher/resume" | "/launcher/signout")) => {
+            let form = Form::parse(&request.body);
+            let answer = match path {
+                "/launcher/signin" => launcher::sign_in(shared, web, client, &form).await,
+                _ if !web.tokens.take(client, Instant::now()).passed => launcher::too_many(),
+                "/launcher/resume" => launcher::resume(shared, client, &form).await,
+                _ => launcher::sign_out(shared, &form).await,
+            };
+            for_own_sites(answer, request, &shared.auth.api.sites)
         }
         (Method::Get, "/") => page(200, form, &Notice::None),
         (Method::Post, "/auth/v1_2") => {
@@ -158,6 +169,17 @@ async fn route(shared: &Arc<Shared>, web: &Web, client: IpAddr, request: &Reques
             page(status, form, &notice.as_notice())
         }
         _ => Response::text(404, "not found"),
+    }
+}
+
+/// `answer`, which a page of `sites` alone may read (`api.sites`): what a sign-in gives plays as
+/// its player.
+fn for_own_sites(answer: Response, request: &Request, sites: &[String]) -> Response {
+    let answer = answer.with_header("Vary", "Origin");
+    let origin = request.header("origin");
+    match origin.filter(|origin| sites.iter().any(|site| site == origin)) {
+        Some(origin) => answer.with_header("Access-Control-Allow-Origin", origin.to_owned()),
+        None => answer,
     }
 }
 

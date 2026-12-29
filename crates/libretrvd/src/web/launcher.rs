@@ -16,7 +16,7 @@ use zeroize::Zeroizing;
 
 use super::form::Form;
 use super::{Web, check, make_ticket};
-use crate::config::{AuthMode, Config, KeyExchangeMode};
+use crate::config::{AuthMode, ClientConfig, Config, KeyExchangeMode};
 use crate::identity::{Verdict, kit};
 use crate::server::Shared;
 use crate::token::fill_random;
@@ -31,6 +31,8 @@ pub struct Details {
     public_key: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     files: Option<String>,
+    #[serde(flatten)]
+    client: Option<ClientConfig>,
     build: String,
 }
 
@@ -52,6 +54,7 @@ impl Details {
                 .then(|| std::fs::read_to_string(key).ok())
                 .flatten(),
             files: config.launcher.files.clone(),
+            client: config.launcher.client.clone(),
             build: build.to_owned(),
         })
     }
@@ -78,6 +81,11 @@ const REFUSED: &str = "That login name and password do not match, or the login i
 
 fn failed() -> Response {
     Response::text(503, "the server failed; try again later")
+}
+
+pub(super) fn too_many() -> Response {
+    Response::text(429, "Too many tries; wait a minute and try again.")
+        .with_header("Retry-After", "60")
 }
 
 /// The header of a refusal that ends a kept sign-in, which an answer from something in between lacks.
@@ -234,6 +242,18 @@ mod tests {
         let launcher = "launcher:\n  name: Example\n  files: https://files.example.org\n";
         assert_eq!(details(&format!("{auth}{launcher}")), Some(whole));
         assert_eq!(details(auth).unwrap()["name"], "LibreTRV");
+        let client = "launcher:\n  client:\n    program: opentrv.exe\n";
+        let named = details(&format!("{auth}{client}")).unwrap();
+        assert_eq!(named["client"], "opentrv.exe");
+        assert_eq!(named.get("client_files"), None);
+        let key = "0123456789abcdef".repeat(4);
+        let served = format!("    files: https://files.example.org/opentrv\n    key: {key}\n");
+        let served = details(&format!("{auth}{client}{served}")).unwrap();
+        let files = json!("https://files.example.org/opentrv");
+        assert_eq!(
+            (&served["client_files"], &served["client_key"]),
+            (&files, &json!(key))
+        );
         assert_eq!(details(""), None, "no public address");
         assert_eq!(details(&format!("{auth}  mode: glyph\n")), None);
     }

@@ -119,7 +119,25 @@ impl AuthSettings {
     #[must_use]
     pub fn with_api(mut self, off: &[crate::config::ApiPart]) -> Self {
         let off = off.to_vec();
-        self.api = crate::config::ApiConfig { enabled: true, off };
+        self.api = crate::config::ApiConfig {
+            enabled: true,
+            off,
+            ..crate::config::ApiConfig::default()
+        };
+        self
+    }
+
+    /// These settings with `site`'s pages signing players in (`api.sites`), for tests.
+    #[must_use]
+    pub fn with_site(mut self, site: &str) -> Self {
+        self.api.sites.push(site.to_owned());
+        self
+    }
+
+    /// These settings behind a proxy at `net` (`auth.trusted_proxies`), for tests.
+    #[must_use]
+    pub fn behind(mut self, net: IpNet) -> Self {
+        self.trusted_proxies.push(net);
         self
     }
 

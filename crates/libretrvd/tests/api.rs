@@ -2,6 +2,7 @@
 
 mod support;
 
+use libretrv_admin::{DenyParams, Request};
 use libretrv_client::TestIdentity;
 use libretrv_store::auth::{Admission, SignUp};
 use libretrv_store::{AccountId, Actor, Store};
@@ -331,4 +332,64 @@ async fn launcher_signs_in_and_keeps_it() {
         .set_password(Actor::server(), AccountId(1), &hash))
     .unwrap();
     assert_eq!(resume(&kept).await.status, 401);
+}
+
+/// Whom a sign-in lets play is for the launcher and the server's own sites: another site's page
+/// isn't given it. Tokens are tried a few times a minute, and an address ban holds behind a proxy
+/// for the address behind it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sign_ins_are_for_the_launcher_and_own_sites() {
+    const OWN: &str = "https://dashboard.example.org";
+    let auth = libretrvd::AuthSettings::libre(&[9; libretrv_codec::SIGNING_KEY_LEN]);
+    let harness = Harness::start_with(Options {
+        auth: Some(auth.with_site(OWN).behind("127.0.0.0/8".parse().unwrap())),
+        prepare: Some(Box::new(prepare)),
+        ..Options::default()
+    })
+    .await;
+    let endpoint = harness.auth_addr();
+    let ask = async |path: &str, header: (&str, &str), body: &str| {
+        send(endpoint, "POST", path, &[header], body).await
+    };
+    for (origin, read_by) in [(OWN, Some(OWN)), ("https://other.example.org", None)] {
+        let answer = ask("/launcher/signin", ("Origin", origin), RIGHT).await;
+        let allowed = answer.header("access-control-allow-origin");
+        assert_eq!((answer.status, allowed), (200, read_by), "{origin}");
+    }
+
+    let form = format!("token={}", "0".repeat(64));
+    let from = |ip| ("X-Forwarded-For", ip);
+    for _ in 0..30 {
+        let answer = ask("/launcher/resume", from("203.0.113.5"), &form).await;
+        assert_eq!(answer.status, 401);
+    }
+    let answer = ask("/launcher/signout", from("203.0.113.5"), &form).await;
+    assert_eq!(
+        (answer.status, answer.header("retry-after")),
+        (429, Some("60"))
+    );
+    let answer = ask("/launcher/resume", from("203.0.113.6"), &form).await;
+    assert_eq!(answer.status, 401, "another player's address");
+
+    let deny = Request::AccessDeny(DenyParams {
+        account: None,
+        network: Some("203.0.113.6".to_owned()),
+        reason: "spam".to_owned(),
+        minutes: None,
+    });
+    harness.admin().await.call(&deny).await.unwrap();
+    assert!(refuses(endpoint, "203.0.113.6").await);
+    assert!(!refuses(endpoint, "203.0.113.5").await);
+}
+
+/// Whether the endpoint hangs up on `ip` behind the proxy without an answer.
+async fn refuses(endpoint: std::net::SocketAddr, ip: &str) -> bool {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let mut stream = tokio::net::TcpStream::connect(endpoint).await.unwrap();
+    let request = format!("GET / HTTP/1.1\r\nHost: x\r\nX-Forwarded-For: {ip}\r\n\r\n");
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut answer = Vec::new();
+    let _ = stream.read_to_end(&mut answer).await;
+    answer.is_empty()
 }
