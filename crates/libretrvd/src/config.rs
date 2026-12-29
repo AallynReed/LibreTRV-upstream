@@ -64,6 +64,64 @@ pub struct Config {
     /// Who may log in and how: Glyph tickets or trvd's own accounts.
     #[serde(default)]
     pub auth: AuthConfig,
+    /// What the LibreTRV launcher shows and where it finds the game's files.
+    #[serde(default)]
+    pub launcher: LauncherConfig,
+    /// The HTTP API at `listen.auth`.
+    #[serde(default)]
+    pub api: ApiConfig,
+}
+
+/// `api`: the HTTP API.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ApiConfig {
+    /// Whether it answers.
+    pub enabled: bool,
+    /// The parts that do not.
+    pub off: Vec<ApiPart>,
+}
+
+/// A part of the HTTP API that is off alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApiPart {
+    /// The server's name, build and players online.
+    Status,
+    /// The leaderboards.
+    Boards,
+    /// The players whose profile is public.
+    Players,
+    /// What the Marketplace asks for each item.
+    Market,
+    /// The clubs.
+    Clubs,
+    /// Who won the last contests.
+    Winners,
+    /// The event calendar.
+    Events,
+    /// A signed-in player's own data.
+    Me,
+}
+
+/// `launcher`: what trvd's `/launcher.json` says beside its addresses.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct LauncherConfig {
+    /// The server's name, in the launcher's title.
+    pub name: String,
+    /// The `https://` address of the game's files, without a trailing `/`; `None`:
+    /// the player chooses a folder that has them.
+    pub files: Option<String>,
+}
+
+impl Default for LauncherConfig {
+    fn default() -> Self {
+        Self {
+            name: "LibreTRV".to_owned(),
+            files: None,
+        }
+    }
 }
 
 /// `auth`: trvd as its own identity provider (`libre`, the default), with its sign-up rules, its
@@ -1328,6 +1386,18 @@ impl Config {
             && let Err(why) = check_public_url(url)
         {
             issues.push("auth.public_url", why);
+        }
+        let name = self.launcher.name.trim();
+        if name.is_empty() || name.chars().count() > 40 || name.chars().any(char::is_control) {
+            issues.push("launcher.name", "must be 1 to 40 characters on one line");
+        }
+        if let Some(files) = &self.launcher.files
+            && (!files.starts_with("https://")
+                || files.ends_with('/')
+                || files.contains(|c: char| c.is_whitespace() || c.is_control()))
+        {
+            let why = "must start with https:// and have no spaces and no / at its end";
+            issues.push("launcher.files", why);
         }
         for (index, addr) in self.listen.metrics.iter().enumerate() {
             let key = format!("listen.metrics[{index}]");

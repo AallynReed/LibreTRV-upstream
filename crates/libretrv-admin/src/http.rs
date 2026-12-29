@@ -20,8 +20,9 @@ pub const READ_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Headers that must not appear twice: the ones the access checks and the body read rely on
 /// (trv-admin-gui's token header among them).
-const SINGLE_HEADERS: [&str; 7] = [
+const SINGLE_HEADERS: [&str; 8] = [
     "host",
+    "authorization",
     "content-length",
     "cookie",
     "origin",
@@ -37,6 +38,8 @@ pub enum Method {
     Get,
     /// `POST`.
     Post,
+    /// `OPTIONS`, a browser's question before another site's request.
+    Options,
 }
 
 /// One parsed request.
@@ -184,6 +187,7 @@ pub fn parse_head(head: &[u8]) -> Result<Request, ParseError> {
     let method = match method {
         "GET" => Method::Get,
         "POST" => Method::Post,
+        "OPTIONS" => Method::Options,
         _ => return Err(ParseError::Unsupported("method")),
     };
     if version != "HTTP/1.1" && version != "HTTP/1.0" {
@@ -240,6 +244,8 @@ pub struct Response {
     pub body: Vec<u8>,
     /// Its `Content-Security-Policy` ([`CONTENT_SECURITY_POLICY`] unless set).
     pub policy: &'static str,
+    /// Whether anyone may keep it for a minute; nobody else.
+    pub kept: bool,
 }
 
 /// The policy every page of this server runs under: nothing from elsewhere, no frames, no forms
@@ -257,7 +263,15 @@ impl Response {
             headers: Vec::new(),
             body: body.into(),
             policy: CONTENT_SECURITY_POLICY,
+            kept: false,
         }
+    }
+
+    /// The answer, which anyone may keep for a minute.
+    #[must_use]
+    pub fn kept_a_minute(mut self) -> Self {
+        self.kept = true;
+        self
     }
 
     /// The answer under another content security policy.
@@ -284,18 +298,27 @@ impl Response {
         self
     }
 
-    /// The answer as bytes, with the headers every answer carries: no caching, no sniffing, no
+    /// The answer as bytes, with the headers every answer carries: its caching, no sniffing, no
     /// referrer, no framing, the content security policy and the connection's close.
     pub fn to_bytes(&self) -> Vec<u8> {
+        // These two have no body, and so no length.
+        let length = match self.status {
+            204 | 304 => String::new(),
+            _ => format!("Content-Length: {}\r\n", self.body.len()),
+        };
+        let cache = if self.kept {
+            "public, max-age=60"
+        } else {
+            "no-store"
+        };
         let mut head = format!(
-            "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\n\
-             Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\
+            "HTTP/1.1 {} {}\r\nContent-Type: {}\r\n{length}\
+             Cache-Control: {cache}\r\nX-Content-Type-Options: nosniff\r\n\
              Referrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\n\
              Content-Security-Policy: {}\r\nConnection: close\r\n",
             self.status,
             reason(self.status),
             self.content_type,
-            self.body.len(),
             self.policy,
         );
         for (name, value) in &self.headers {
@@ -314,7 +337,9 @@ impl Response {
 fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",
+        204 => "No Content",
         303 => "See Other",
+        304 => "Not Modified",
         400 => "Bad Request",
         401 => "Unauthorized",
         403 => "Forbidden",

@@ -74,6 +74,8 @@ const MIGRATIONS: &[Migration] = &[
     migration!(50, "0050_object_tilts.sql"),
     migration!(51, "0051_cornerstone_slot_five.sql"),
     migration!(52, "0052_cornerstone_shapes.sql"),
+    migration!(53, "0053_kept_sign_ins.sql"),
+    migration!(54, "0054_public_profiles.sql"),
 ];
 
 /// Schema version produced by the newest embedded migration.
@@ -206,6 +208,7 @@ mod tests {
                 "inventory",
                 "item_ledger",
                 "items",
+                "kept_sign_ins",
                 "lb_state",
                 "login_addresses",
                 "market_listings",
