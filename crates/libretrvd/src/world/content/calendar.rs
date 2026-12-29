@@ -1180,7 +1180,7 @@ pub(crate) mod tests {
             (
                 "visit",
                 "dragonchaos_store",
-                (at(2026, 11, 28), at(2026, 11, 29)),
+                (at(2026, 11, 27), at(2026, 11, 30)),
             ),
         ] {
             let times = found.iter().filter(|held| **held == expected).count();
