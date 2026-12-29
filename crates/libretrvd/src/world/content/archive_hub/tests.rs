@@ -26,6 +26,7 @@ fn held(folder: &str) -> BTreeSet<String> {
             "hub_f_delves_november2023",
         ],
         "2020_winter" => &["hub_d_events_january_2024", "hub_d_events_february2025"],
+        "2020_winter_snowfest" => &["hub_d_events_december2022"],
         _ => &[],
     };
     names.iter().map(|name| (*name).to_owned()).collect()
@@ -78,6 +79,11 @@ fn the_date_rule_picks_the_kit_and_its_dated_pieces() {
         (kit.folder.as_str(), kit.ground.as_str()),
         ("2020_winter_snowfest", "winter")
     );
+    // Its plain pieces, as the official hub stood them, with their own layer and zone.
+    assert_eq!(kit.pieces, plain);
+    let square = &data.definition(1, &kit).scenario.zones[2];
+    assert_eq!(square.layers[0], "biome/gen/fixedhub_2020_winter_snowfest");
+    assert_eq!(square.key, "hub/2020_winter_snowfest_center");
 
     // A pinned folder: its plain pieces.
     let kit = data.pinned("2020_spring_bunfest");
