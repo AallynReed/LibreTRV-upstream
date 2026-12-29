@@ -12,14 +12,18 @@ use libretrv_codec::{RawField, RawMessage};
 use libretrv_content::Install;
 use libretrv_content::binfab::{self, Field, Object, Value};
 use libretrv_content::varint::zigzag;
-use libretrv_entity::{Body, EntityBuilder, Val};
+use libretrv_entity::{Body, EntityBuilder, Obj, Val};
 use libretrv_world::club_garden::GardenListing;
 use libretrv_world::zones::{CellSeeds, Placement, ZoneRule};
 use serde::Deserialize;
 
 use super::captured::{Captured, CapturedEntryContent, MAP_DATA, PLAYER_LOADED, Subst, WORLD_DATA};
-use super::{Today, wire};
+use super::entry::ITEM_RESTRICTIONS;
+use super::live_events::built_schedule;
+use super::{CalendarData, Today, wire};
 use crate::protocol::{self, NO_ZONE_LEVEL, Scenario, WorldDefinition, Zone};
+
+mod titles;
 
 const HUB_YAML: &str = include_str!("../../../../../data/hub.yaml");
 
@@ -246,6 +250,23 @@ pub enum BodyRow {
     Respawn { rule: i64, at: [f32; 3] },
     /// The component of the install's prefab file.
     Install(String),
+    /// The titles of data/titles.yaml ([`titles::body`]).
+    Titles,
+    /// The live events' schedule ([`built_schedule`]).
+    Schedule,
+    /// The items' carry limits.
+    ItemLimits(Vec<LimitRow>),
+}
+
+/// A carry limit of the hub's `ItemRestrictionService`, the same for each of `items`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LimitRow {
+    pub limit: i64,
+    /// The most its expansions add; none without one.
+    #[serde(default)]
+    pub expands: i64,
+    pub items: Vec<String>,
 }
 
 /// The kit a hub stamps: its folder in the kits' folder, its pieces by blueprint name (the base
@@ -494,6 +515,9 @@ impl ComponentRow {
                     .expect("the rule's fields");
                 body.encode()
             }
+            BodyRow::Titles => titles::body(install),
+            BodyRow::Schedule => built_schedule(CalendarData::builtin()),
+            BodyRow::ItemLimits(limits) => item_limits(limits),
             BodyRow::Install(file) => {
                 let data = install?.read(file).ok()?;
                 let binfab::Binfab::Entity { components, .. } = binfab::parse(&data) else {
@@ -504,6 +528,21 @@ impl ComponentRow {
             }
         })
     }
+}
+
+/// The 0x3C2 body of `limits`, an `ItemLimit` for each item ([`super::HubEntry::item_limits`]).
+fn item_limits(limits: &[LimitRow]) -> Vec<u8> {
+    let rows = limits.iter().flat_map(|row| {
+        row.items.iter().map(|item| {
+            let limit = Obj::new().with(0, Val::Int(row.limit));
+            let limit = limit.with(1, Val::Str(item.clone()));
+            Val::Obj(limit.with(2, Val::Int(row.expands)))
+        })
+    });
+    let data = Val::Obj(Obj::new().with(0, Val::List(rows.collect())));
+    let mut body = Body::new(ITEM_RESTRICTIONS).expect("in the schema");
+    body.set(0, data).expect("the service's limits");
+    body.encode()
 }
 
 /// The schema's defaults of the component `wire`: its body with no field set, an empty object

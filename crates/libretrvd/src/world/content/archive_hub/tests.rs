@@ -5,6 +5,7 @@ use libretrv_store::WorldKind;
 
 use super::*;
 use crate::world::content::{EntryContext, HubEntry, PlayerBuilder};
+use libretrv_content::tables::{Param, RecipeBook, StationBook, TitleBook, TitleLocation};
 
 fn today(live: &[&str], events: &[&str]) -> Today {
     let owned = |keys: &[&str]| keys.iter().map(|key| (*key).to_owned()).collect();
@@ -120,7 +121,7 @@ fn the_built_entry_serves_as_a_captured_one() {
     let winter = data.pinned("2020_winter");
     let (content, off) = entry_content(data, &winter, &origins, None).unwrap();
     // Without the install the custom heads are the schema's defaults too.
-    assert_eq!(off.len(), 5, "{off:?}");
+    assert_eq!(off.len(), 2, "{off:?}");
     let entry = HubEntry::new(&content, Arc::new(PlayerBuilder::synthetic()), Some(0)).unwrap();
 
     let services: Vec<(u64, Option<&str>)> = (entry.services())
@@ -132,7 +133,25 @@ fn the_built_entry_serves_as_a_captured_one() {
     assert_eq!((services.len(), &services), (28, &rows));
     assert_eq!(entry.respawn_point(), Some([63.0, -1.0, 64.0]));
     assert!(entry.permission().is_some());
-    assert!(entry.item_limits().is_empty());
+    // Its limits, titles and events read as a captured entry's do.
+    let limits = entry.item_limits();
+    assert_eq!(limits.room("item/unlocker/granny", 0, 0), Some(1));
+    assert_eq!(limits.room("item/currency/delve_basic", 590, 0), Some(10));
+    let titles = entry.service_component(0x80C).unwrap();
+    let titles = TitleBook::read(&titles);
+    assert_eq!(titles.len(), super::titles::ids().count());
+    let masterful = titles.get("meta_metalevel_100_masterful").unwrap();
+    let rule = masterful.requirement.as_ref().unwrap();
+    assert!(masterful.earned && masterful.location == TitleLocation::Suffix);
+    assert_eq!(
+        (rule.kind.as_str(), rule.param(0)),
+        ("metalevel", Some(&Param::Int(100)))
+    );
+    let events = entry
+        .service_component(super::super::SCHEDULE_COMPONENT)
+        .unwrap();
+    let (recipes, stations) = (RecipeBook::default(), StationBook::from_stations([]));
+    assert!(super::super::EventSchedule::new(&events, &recipes, &stations).is_some());
     assert_eq!(entry.spawn_burst().count(), 0);
 
     let at = EntryContext::new(5, "hub", WorldKind::Hub, 7, 9, 1_234, [63, 85, 64]);
