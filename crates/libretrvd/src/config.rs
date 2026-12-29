@@ -669,6 +669,10 @@ pub struct WorldConfig {
     /// refused. Its Larges come from `dungeons`, its lairs and start pads from `dungeon_archive`.
     #[serde(default = "default_on")]
     pub skylands: bool,
+    /// Whether Battle Block takes lethal hits and its Battery sells ([`libretrv_world::battle_block`]);
+    /// off by default.
+    #[serde(default)]
+    pub battle_block: bool,
     /// What a hit that takes a player to 0 does ([`libretrv_world::combat`]): `experimental`, the
     /// default, kills it and its client respawns it at the world's spawn; `off` knocks it out.
     #[serde(default)]

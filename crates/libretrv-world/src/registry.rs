@@ -336,6 +336,8 @@ pub struct PlayerSeed {
     /// The player's progress in its classes ([`crate::progress`]), from the host's records; a
     /// class it lacks starts at [`Progress::START`]. Empty by [`PlayerSeed::new`].
     pub progress: BTreeMap<ClassId, Progress>,
+    /// The Battle Block of its classes ([`crate::battle_block`]), from the host's records.
+    pub battle_blocks: BTreeMap<ClassId, i64>,
     /// The subclass of each class that has one ([`Registry::set_subclass`]), from the host's
     /// records. None by [`PlayerSeed::new`].
     pub subclasses: BTreeMap<ClassId, ClassId>,
@@ -392,6 +394,7 @@ impl PlayerSeed {
             privilege: 0,
             columns: true,
             progress: BTreeMap::new(),
+            battle_blocks: BTreeMap::new(),
             subclasses: BTreeMap::new(),
             inventory: Inventory::new(),
             starter_items: Vec::new(),
@@ -411,6 +414,13 @@ impl PlayerSeed {
     #[must_use]
     pub fn with_loading(mut self, loading: bool) -> Self {
         self.loading = loading;
+        self
+    }
+
+    /// This seed with the Battle Block of the player's classes (see [`PlayerSeed::battle_blocks`]).
+    #[must_use]
+    pub fn with_blocks(mut self, blocks: BTreeMap<ClassId, i64>) -> Self {
+        self.battle_blocks = blocks;
         self
     }
 
@@ -3268,6 +3278,7 @@ impl Registry {
                 death: None,
                 columns: seed.columns,
                 progress: seed.progress,
+                battle_blocks: seed.battle_blocks,
                 subclasses: seed.subclasses,
                 inventory,
                 stats,
@@ -6470,6 +6481,7 @@ impl Registry {
                 }),
                 columns: player.columns,
                 progress: player.progress,
+                battle_blocks: player.battle_blocks,
                 subclasses: player.subclasses,
                 inventory: player.inventory,
                 // Its rescaler stays behind, as its client's stats component does.

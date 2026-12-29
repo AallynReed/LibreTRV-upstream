@@ -216,6 +216,8 @@ pub struct WorldContent {
     /// ([`NpcStores`]): a placed store trvd has no catalog for is not shown; empty unless read or
     /// given.
     pub npc_stores: Arc<NpcStores>,
+    /// Whether Battle Block takes lethal hits ([`crate::battle_block`]).
+    pub battle_block_on: Arc<std::sync::atomic::AtomicBool>,
     /// The conveyances that put their rider in a form on foot
     /// ([`crate::conveyance_forms`]); none unless read or given.
     pub forms: crate::conveyance_forms::ConveyanceForms,
@@ -315,6 +317,7 @@ impl WorldContent {
             activities: Arc::default(),
             npc_brains: Arc::default(),
             npc_stores: Arc::default(),
+            battle_block_on: Arc::default(),
             forms: crate::conveyance_forms::ConveyanceForms::default(),
             visibility: Arc::default(),
             welcome_crates: BTreeMap::new(),
@@ -884,6 +887,7 @@ impl WorldContent {
             ),
             npc_brains: Arc::new(NpcBrains::load(install)?),
             npc_stores: Arc::new(NpcStores::load(install)?),
+            battle_block_on: Arc::default(),
             forms: forms.clone(),
             visibility: Arc::new(VisibilityGates::load(install)?),
             welcome_crates: crate::welcome_back::crate_pools(install, WelcomeBack::builtin())?,
