@@ -633,7 +633,7 @@ fn starter_cornerstone(path: &Path, content: &WorldContent) -> Result<LotBuild, 
         cells = build.voxels.len(),
         fixtures = build.fixtures.len(),
         stand_ins = build.stand_ins,
-        "a new account's starter cornerstone (world.starter_cornerstone)"
+        "an unbuilt cornerstone's starter build (world.starter_cornerstone)"
     );
     Ok(build)
 }

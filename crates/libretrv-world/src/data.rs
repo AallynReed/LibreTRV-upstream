@@ -1251,6 +1251,7 @@ pub struct Cornerstones {
     pub ready_after: Duration,
     #[serde(rename = "light_step_ms", deserialize_with = "millis")]
     pub light_step: Duration,
+    pub clear_cooldown_s: i64,
 }
 
 /// Gardening on a cornerstone (tuning.yaml's `gardening`, [`crate::garden`]).
