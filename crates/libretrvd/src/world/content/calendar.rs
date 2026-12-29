@@ -247,6 +247,17 @@ pub struct Monthly {
     pub sets: Vec<Vec<String>>,
 }
 
+/// data/events.yaml's `wild_mana`: the lands of Wild Mana, a week each from `from`'s 11:00 UTC,
+/// each on for `lasts` weeks.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WildMana {
+    pub from: Dated,
+    pub lasts: usize,
+    /// The live events in the order they start.
+    pub order: Vec<String>,
+}
+
 /// data/events.yaml's `weekly`: the week's bonus, and the month's bonus weekend.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -368,6 +379,7 @@ pub struct CalendarData {
     pub seasons: Vec<SeasonRow>,
     /// The month's live events.
     pub monthly: Monthly,
+    pub wild_mana: WildMana,
     /// The week's bonus.
     pub weekly: Weekly,
     /// Each bonus's Welcome feature.
@@ -429,6 +441,9 @@ impl CalendarData {
         }
         if data.seasons.is_empty() || data.monthly.sets.is_empty() {
             return Err("seasons and monthly.sets need a row".to_owned());
+        }
+        if !(1..=data.wild_mana.order.len()).contains(&data.wild_mana.lasts) {
+            return Err("wild_mana: lasts 1 to the order's length".to_owned());
         }
         let invaders = &data.invasions.invaders;
         if let Some(event) = (data.events.iter())
@@ -657,6 +672,7 @@ impl Calendar {
             }
             let (set, _, _) = self.month_set(now);
             today.live.extend(set.iter().cloned());
+            today.live.extend(self.wild_mana(now).cloned());
             if let Some((bonus, start, end)) = self.week_bonus(now) {
                 today.bonuses.insert(bonus);
                 if let Some(row) = self.data.bonuses.get(&bonus) {
@@ -883,6 +899,16 @@ impl Calendar {
             (self.data.events.iter())
                 .filter_map(move |event| window(event, year).map(|(s, e)| (event, s, e)))
         })
+    }
+
+    /// The Wild Mana lands on at `now`, the week's first.
+    fn wild_mana(&self, now: i64) -> impl Iterator<Item = &String> {
+        let WildMana { from, lasts, order } = &self.data.wild_mana;
+        let week = usize::try_from((now - from.at()).div_euclid(WEEK)).ok();
+        let on = week.into_iter().flat_map(move |week| {
+            (0..*lasts).filter_map(move |back| week.checked_sub(back).map(|at| at % order.len()))
+        });
+        on.map(|at| &order[at])
     }
 
     /// The month's set of live events at `now`, with its month's window.
@@ -1164,6 +1190,32 @@ pub(crate) mod tests {
             (shown.start, shown.end),
             (at(2026, 12, 7), at(2026, 12, 14))
         );
+        // Four bonuses in turn: the weeks of 12-21, 12-28 and 2027-01-04.
+        for (from, id) in [
+            (at(2026, 12, 21), "double_star_bar_welcome"),
+            (at(2026, 12, 28), "double_xp_welcome"),
+            (at(2027, 1, 4), "second_stat_reroll_welcome"),
+        ] {
+            assert_eq!(calendar.today(from).week_shown.unwrap().welcome.id, id);
+        }
+        // Corruxion's visit, Friday to Monday.
+        for (day, here) in [(24, false), (25, true), (27, true), (28, false)] {
+            let visits = calendar.today(at(2026, 12, day)).visits;
+            assert_eq!(visits.contains(&"dragonchaos_store".to_owned()), here);
+        }
+        // December's Wild Mana lands and scavenger hunt.
+        let snow = calendar.today(at(2026, 12, 27)).live;
+        for key in ["highlands", "tundra", "undead"] {
+            assert!(snow.contains(&format!("wild_mana_{key}")), "{snow:?}");
+        }
+        assert!(snow.contains(&"scavenger_hunt_frontier".to_owned()));
+        // A new land each Monday, the oldest of the three out.
+        let next = calendar.today(at(2026, 12, 28)).live;
+        let mana = next.iter().filter(|key| key.starts_with("wild_mana_"));
+        assert_eq!(
+            mana.collect::<Vec<_>>(),
+            ["wild_mana_frontier", "wild_mana_tundra", "wild_mana_undead"]
+        );
         // Turkeytopia's, from its Tuesday's 11:00 only.
         let turkeys = calendar.today(at(2026, 11, 26));
         assert_eq!(turkeys.invasion.as_deref(), Some("turkey"));
@@ -1189,6 +1241,7 @@ pub(crate) mod tests {
         let kits = &libretrv_world::data::KitData::builtin().events;
         let zones = &libretrv_world::worlds::official::AdventureWorlds::builtin().events;
         let sets = data.monthly.sets.iter().flatten();
+        let sets = sets.chain(&data.wild_mana.order);
         for key in data.events.iter().flat_map(|event| &event.live).chain(sets) {
             assert!(kits.contains_key(key) || zones.contains_key(key), "{key}");
         }
