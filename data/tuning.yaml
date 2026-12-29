@@ -245,6 +245,7 @@ cornerstones:
   layer_step_ms: 122          # a claim's build rises a pair of layers this often
   ready_after_ms: 6000        # its plot turns ready no sooner than this after the claim
   light_step_ms: 122          # then the lot's chunks are relit one this often
+  clear_cooldown_s: 86400     # a slot can be cleared again this long after its last clear, a day; chosen here
 
 # Gardening on a cornerstone (libretrv_world::garden).
 gardening:

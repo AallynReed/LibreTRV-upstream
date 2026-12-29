@@ -6175,7 +6175,8 @@ impl Registry {
 
     /// Clears the player's cornerstone slot `slot` (trvd: `ClearCornerstone`): a new revision of
     /// the start's build, empty without one (the older ones stay), the slot's name back to the
-    /// client's default, and a failed save of it dropped.
+    /// client's default, and a failed save of it dropped. A slot is cleared once in tuning.yaml's
+    /// `cornerstones.clear_cooldown_s`.
     pub fn clear_cornerstone_slot(
         &mut self,
         store: &mut Store,
@@ -6186,6 +6187,17 @@ impl Registry {
         let (world, owner) = self.account_in(session)?;
         if usize::from(slot) >= cornerstone::SLOTS {
             return Err(CornerstoneRejection::NoSlot(slot).into());
+        }
+        let wall = self.wall_ms(now);
+        let mut cleared = cornerstone::cleared(store, owner)?;
+        if let Some(last) = cleared.insert(slot, wall) {
+            let cooldown = self.content.data.tuning().cornerstones.clear_cooldown_s * 1000;
+            let since = wall - last;
+            // A time ahead of the clock, which was set back since, holds nothing up.
+            if (0..cooldown).contains(&since) {
+                let wait_ms = cooldown - since;
+                return Err(CornerstoneRejection::ClearedLately { slot, wait_ms }.into());
+            }
         }
         let (_, instance) = self.located(session)?;
         let standing = instance
@@ -6202,6 +6214,8 @@ impl Registry {
         let revision =
             (store.cornerstones()).save(owner, slot, None, &unbuilt, fixtures.as_ref())?;
         store.cornerstones().set_name(owner, slot, None)?;
+        let cleared = serde_json::json!(cleared);
+        (store.profile()).set_extras(owner, &[(cornerstone::CLEARED_KEY, &cleared)])?;
         info!(account = %owner, slot, revision, "cornerstone slot cleared");
         if let Some((plot, _)) = standing {
             events = self.claim_again(store, session, plot, events, now);
