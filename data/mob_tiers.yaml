@@ -28,7 +28,7 @@ levels:
   - {level: 11, health: 3824000, outgoing: 2449, stability: 212, physical: 12, dark: 0, source: "inferred: health and outgoing the geometric mean of 10 and 12, stability the step's, no Dark below 13"}
   - {level: 12, health: 13000000, outgoing: 6000, stability: 212, physical: 12, dark: 0, source: "seen in 268 births (goldens)"}
   - {level: 13, health: 19500000, outgoing: 9000, stability: 212, physical: 12, dark: 7620, source: "seen in 190 births (aw)"}
-  - {level: 14, health: 29250000, outgoing: 13500, stability: 212, physical: 12, dark: 21875, source: "inferred: health and outgoing x1.5 a level as from 12 to 13, stability the step's, Dark 3.586 x the level's Light minimum"}
+  - {level: 14, health: 39000000, outgoing: 12000, stability: 250, physical: 12, dark: 15250, source: "seen in 160 births at Uber 11"}
   - {level: 15, health: 43875000, outgoing: 20250, stability: 212, physical: 12, dark: 35860, source: "inferred: health and outgoing x1.5 a level as from 12 to 13, stability the step's, Dark 3.586 x the level's Light minimum"}
 
 # A role's factors (libretrv_world::mobs::MobRole): what it adds to its prefab's health factor and what it multiplies its
