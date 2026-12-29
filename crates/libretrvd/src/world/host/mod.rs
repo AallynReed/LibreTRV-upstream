@@ -1570,9 +1570,7 @@ struct PickedUse {
 pub(crate) enum EquipRequest {
     /// `EquipItem`.
     Equip,
-    /// `UnequipItem`.
-    Unequip,
-    /// `UnequipAndRemove`.
+    /// `UnequipItem` or `UnequipAndRemove`: into the bag.
     Remove,
 }
 
@@ -3700,8 +3698,7 @@ impl WorldHost {
 
     /// Applies the equip request of `session`'s player (`EquipItem`, `UnequipItem` or
     /// `UnequipAndRemove`; `crate::world::game`) for the item in global inventory slot `slot`, as
-    /// libretrv-world applies it ([`Registry::equip`], [`Registry::unequip`],
-    /// [`Registry::unequip_and_remove`]).
+    /// libretrv-world applies it ([`Registry::equip`], [`Registry::unequip_and_remove`]).
     pub(crate) fn equip_request(
         &mut self,
         store: &mut Store,
@@ -3712,7 +3709,6 @@ impl WorldHost {
         let weapon = self.picked_weapon(session);
         let events = match request {
             EquipRequest::Equip => self.registry.equip(session, slot)?,
-            EquipRequest::Unequip => self.registry.unequip(session, slot)?,
             EquipRequest::Remove => self.registry.unequip_and_remove(session, slot)?,
         };
         let Some(kept) = self.repick(session) else {
