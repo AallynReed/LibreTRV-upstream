@@ -1299,7 +1299,7 @@ impl Instance {
     fn flowable(&self, pos: BlockPos, liquids: &Liquids) -> Option<Cell> {
         let free = pos.is_in(&self.config().bounds)
             && self.object_at(pos).is_none()
-            && self.protection_at(pos).is_none();
+            && !self.is_protected(pos);
         let base = self
             .blocks()
             .base_cell(pos, self.is_open())
