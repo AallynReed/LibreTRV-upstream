@@ -196,7 +196,7 @@ fn interrupt_keeps_batch_rest() {
 }
 
 #[test]
-fn instant_batch_takes_one_tick() {
+fn instant_batch_makes_one_a_step() {
     // A recipe of a live event, which no world holds.
     let festive = Recipe {
         id: "recipe_zq_festive_dust".into(),
@@ -250,7 +250,7 @@ fn instant_batch_takes_one_tick() {
     let inventory = t.registry.inventory(SessionId(1)).unwrap();
     assert_eq!((inventory.count_of(ORE), inventory.count_of(LAMP)), (2, 0));
 
-    // 100 items of no time: all of them at the first tick.
+    // 100 items of no time: one each 40 ms, the first at the first tick.
     t.registry
         .grant_items(&mut t.store, alice, &[ItemStack::new(ORE, 100)], &[])
         .unwrap();
@@ -261,8 +261,15 @@ fn instant_batch_takes_one_tick() {
         told(&events, 1),
         [
             Told::Started("recipe_zq_dust".into(), 100),
-            Told::Made(100, Some(CraftEnd::Completed)),
+            Told::Made(1, None),
         ]
+    );
+    let events = t.registry.tick(now + ms(400));
+    assert_eq!(told(&events, 1), [Told::Made(10, None)]);
+    let events = t.registry.tick(now + ms(4000));
+    assert_eq!(
+        told(&events, 1),
+        [Told::Made(100, Some(CraftEnd::Completed))]
     );
     let inventory = t.registry.inventory(SessionId(1)).unwrap();
     assert_eq!(
@@ -318,18 +325,21 @@ fn completion_effect_per_item() {
             t.registry.begin_craft(at, &craft(recipe, count), now),
             Ok(count)
         );
-        now += ms(40);
-        let events = t.registry.tick(now);
+        let mut events = Vec::new();
+        for _ in 0..count {
+            now += ms(40);
+            events.extend(t.registry.tick(now));
+        }
         let added = (to(&events, 1).into_iter())
             .filter(
                 |event| matches!(event, WorldEvent::EffectAdded { prefab, .. } if prefab == CHARM),
             )
             .count();
-        let all_time = (to(&events, 1).into_iter()).find_map(|event| match event {
+        let told = (to(&events, 1).into_iter()).filter_map(|event| match event {
             WorldEvent::Crafted { progress, .. } => progress.all_time,
             _ => None,
         });
-        (added, all_time)
+        (added, told.collect::<Vec<_>>())
     };
     let entry = |at, len, count, added: Option<&str>| AllTime {
         at,
@@ -340,13 +350,16 @@ fn completion_effect_per_item() {
     let (charm_id, dust_id) = ("recipe_zq_charmed_dust", "recipe_zq_dust");
     assert_eq!(
         run(&mut t, dust_id, 1),
-        (0, Some(entry(0, 1, 1, Some(dust_id))))
+        (0, vec![entry(0, 1, 1, Some(dust_id))])
     );
     assert_eq!(
         run(&mut t, charm_id, 2),
-        (2, Some(entry(1, 2, 2, Some(charm_id))))
+        (
+            2,
+            vec![entry(1, 2, 1, Some(charm_id)), entry(1, 2, 2, None)]
+        )
     );
-    assert_eq!(run(&mut t, charm_id, 1), (1, Some(entry(1, 2, 3, None))));
+    assert_eq!(run(&mut t, charm_id, 1), (1, vec![entry(1, 2, 3, None)]));
     let crafted = t.registry.crafting(at).unwrap().crafted().to_vec();
     let counts: Vec<_> = (crafted.iter())
         .map(|entry| (entry.recipe.as_str(), entry.count))
@@ -400,7 +413,9 @@ fn clubit_mint_gives_nine_pinatas() {
     let now = Instant::now();
     assert_eq!(t.registry.begin_craft(SessionId(1), &craft, now), Ok(100));
     t.registry.take_bag_reports();
-    t.registry.tick(now + ms(40));
+    for made in 1..=100 {
+        t.registry.tick(now + ms(40 * made));
+    }
     let reports = t.registry.take_bag_reports();
     let used: u32 = (reports.iter().flat_map(|(_, report)| &report.used))
         .filter(|stack| stack.prefab == AUTO)
