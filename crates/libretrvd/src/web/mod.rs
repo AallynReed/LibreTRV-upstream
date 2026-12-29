@@ -173,6 +173,9 @@ async fn route(shared: &Arc<Shared>, web: &Web, client: IpAddr, request: &Reques
             };
             for_own_sites(answer, request, &shared.auth.api.sites)
         }
+        (Method::Post, "/launcher/register") => {
+            launcher::register(shared, web, client, &Form::parse(&request.body)).await
+        }
         (Method::Get, "/") => page(200, form, &Notice::None),
         (Method::Post, "/auth/v1_2") => {
             login(shared, web, client, &Form::parse(&request.body)).await
@@ -473,42 +476,68 @@ impl Outcome {
     }
 }
 
-async fn sign_up(shared: &Arc<Shared>, web: &Web, client: IpAddr, form: &Form) -> (u16, Outcome) {
+/// Why a form made no account.
+#[derive(Debug, thiserror::Error)]
+enum NotMade {
+    #[error("sign-up is off: auth.mode is glyph")]
+    Glyph,
+    #[error("too many sign-ups from this address; try again in an hour")]
+    TooMany,
+    #[error(transparent)]
+    Refused(#[from] SignUpError),
+}
+
+impl NotMade {
+    fn status(&self) -> u16 {
+        match self {
+            Self::Glyph | Self::Refused(SignUpError::Failed) => 503,
+            Self::TooMany => 429,
+            Self::Refused(_) => 400,
+        }
+    }
+}
+
+/// Makes the account that `form` asks for, whose password was typed `again`.
+async fn make_account(
+    shared: &Arc<Shared>,
+    web: &Web,
+    client: IpAddr,
+    form: &Form,
+    again: &str,
+) -> Result<SignedUp, NotMade> {
     if shared.auth.ticket_key.is_none() {
-        return (
-            503,
-            Outcome::Refused("sign-up is off: auth.mode is glyph".into()),
-        );
+        return Err(NotMade::Glyph);
     }
     let now = Instant::now();
     if web.sign_ups.full(client, now) {
-        let text = "too many sign-ups from this address; try again in an hour";
-        return (429, Outcome::Refused(text.into()));
+        return Err(NotMade::TooMany);
     }
-    let fields = identity::read_sign_up(
-        form.text("login"),
-        form.text("password"),
-        form.text("password2"),
-        form.text("code"),
-    );
-    let checked = match fields {
-        Ok(checked) => checked,
-        Err(error) => return (400, Outcome::Refused(error.to_string())),
-    };
+    let (login, password) = (form.text("login"), form.text("password"));
+    let checked = identity::read_sign_up(login, password, again, form.text("code"))?;
     web.sign_ups.note(client, now);
-    let Some(hash) = web.hash(checked.password).await else {
-        return (503, Outcome::Refused(SignUpError::Failed.to_string()));
-    };
+    let hash = web.hash(checked.password).await;
+    let hash = hash.ok_or(SignUpError::Failed)?;
     let rules = shared.sign_up_rules();
     let (name, code) = (checked.login_name.to_owned(), checked.code);
-    let done = shared
+    let made = shared
         .store
         .call(move |store| identity::finish_sign_up(store, rules, &name, code, &hash))
         .await
-        .unwrap_or(Err(SignUpError::Failed));
-    match done {
-        Ok(SignedUp::Created { account, approved }) => {
+        .unwrap_or(Err(SignUpError::Failed))?;
+    match made {
+        SignedUp::Created { account, approved } => {
             info!(account = %account, approved, "sign-up: account made");
+        }
+        SignedUp::SetUp { account } => {
+            info!(account = %account, "sign-up: a setup code set a login");
+        }
+    }
+    Ok(made)
+}
+
+async fn sign_up(shared: &Arc<Shared>, web: &Web, client: IpAddr, form: &Form) -> (u16, Outcome) {
+    match make_account(shared, web, client, form, form.text("password2")).await {
+        Ok(SignedUp::Created { approved, .. }) => {
             let text = if approved {
                 "Your account is made. Log in with it in the game's window."
             } else {
@@ -517,12 +546,11 @@ async fn sign_up(shared: &Arc<Shared>, web: &Web, client: IpAddr, form: &Form) -
             };
             (200, Outcome::Done(text.into()))
         }
-        Ok(SignedUp::SetUp { account }) => {
-            info!(account = %account, "sign-up: a setup code set a login");
+        Ok(SignedUp::SetUp { .. }) => {
             let text = "Your login is set. Log in with it in the game's window.";
             (200, Outcome::Done(text.into()))
         }
-        Err(error) => (400, Outcome::Refused(error.to_string())),
+        Err(why) => (why.status(), Outcome::Refused(why.to_string())),
     }
 }
 

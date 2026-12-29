@@ -1,5 +1,5 @@
-//! What the LibreTRV launcher asks trvd: the server's details (`/launcher.json`) and a player's
-//! sign-in, whose ticket it hands to the game. A kept sign-in gives a token, which signs in again
+//! What the LibreTRV launcher asks trvd: the server's details (`/launcher.json`), a new account and
+//! a player's sign-in, whose ticket it hands to the game. A kept sign-in gives a token, which signs in again
 //! and reads the player's own data (`crate::web::api`); trvd keeps the token's digest alone.
 
 use std::net::IpAddr;
@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use libretrv_admin::http::Response;
 use libretrv_store::StoreError;
-use libretrv_store::auth::{Login, digest};
+use libretrv_store::auth::{AuthRefusal, Login, SignedUp, digest};
 use serde::Serialize;
 use serde_json::json;
 use time::OffsetDateTime;
@@ -16,9 +16,9 @@ use tracing::info;
 use zeroize::Zeroizing;
 
 use super::form::Form;
-use super::{Web, check, make_ticket};
-use crate::config::{AuthMode, ClientConfig, Config, KeyExchangeMode};
-use crate::identity::{Verdict, kit};
+use super::{NotMade, Web, check, make_account, make_ticket};
+use crate::config::{AuthMode, ClientConfig, Config, KeyExchangeMode, SignupMode};
+use crate::identity::{SignUpError, SignUpRules, Verdict, kit};
 use crate::server::Shared;
 use crate::token::fill_random;
 
@@ -66,6 +66,18 @@ impl Details {
 }
 
 impl Details {
+    /// These details with what an admin may switch while trvd runs.
+    fn said(&self, api: bool, rules: SignUpRules) -> serde_json::Result<serde_json::Value> {
+        let mut answer = serde_json::to_value(self)?;
+        if api {
+            answer["api"] = self.login.as_str().into();
+        }
+        if rules.mode != SignupMode::Off {
+            answer["make_account"] = rules.mode_word().into();
+        }
+        Ok(answer)
+    }
+
     /// The folder of the client that trvd serves itself.
     pub(super) fn client_folder(&self) -> Option<&Path> {
         self.client.as_ref()?.folder.as_deref()
@@ -77,13 +89,10 @@ pub(super) fn details(shared: &Shared) -> Response {
     let Some(details) = &shared.launcher else {
         return Response::text(404, "this server has no launcher");
     };
-    let Ok(mut answer) = serde_json::to_value(details) else {
-        return failed();
-    };
-    if shared.auth.api.enabled {
-        answer["api"] = details.login.as_str().into();
+    match details.said(shared.auth.api.enabled, shared.sign_up_rules()) {
+        Ok(answer) => Response::json(200, &answer),
+        Err(_) => failed(),
     }
-    Response::json(200, &answer)
 }
 
 const TURNED_OFF: &str = "This account is turned off; ask your admin.";
@@ -133,6 +142,44 @@ pub(super) async fn sign_in(
     };
     info!(account = %login.account, kept = token.is_some(), "launcher: signed in");
     answer(shared, client, &login, token).await
+}
+
+/// `POST /launcher/register`: a `login`, a `password` and the `code` of an invite where sign-up
+/// takes one. The game asks for the in-game name.
+pub(super) async fn register(
+    shared: &Arc<Shared>,
+    web: &Web,
+    client: IpAddr,
+    form: &Form,
+) -> Response {
+    let why = match make_account(shared, web, client, form, form.text("password")).await {
+        Ok(made) => {
+            let waits = matches!(made, SignedUp::Created { approved, .. } if !approved);
+            return Response::json(200, &json!({ "waits": waits }));
+        }
+        Err(why) => why,
+    };
+    // The words are the launcher's, which says them in the player's language.
+    let (field, word) = match &why {
+        NotMade::Refused(SignUpError::Name) => (Some("login"), Some("username-rule")),
+        NotMade::Refused(SignUpError::Password | SignUpError::Mismatch) => {
+            (Some("password"), Some("password-length"))
+        }
+        NotMade::Refused(SignUpError::Refused(AuthRefusal::NameTaken)) => {
+            (Some("login"), Some("username-taken"))
+        }
+        NotMade::Refused(
+            SignUpError::CodeForm | SignUpError::Refused(AuthRefusal::CodeRefused),
+        ) => (Some("code"), Some("wrong-code")),
+        NotMade::Refused(SignUpError::Refused(_)) => (Some("code"), None),
+        NotMade::Refused(SignUpError::Failed) | NotMade::Glyph | NotMade::TooMany => (None, None),
+    };
+    let told = why.to_string();
+    let told = told[..1].to_uppercase() + &told[1..] + ".";
+    Response::json(
+        why.status(),
+        &json!({ "field": field, "why": word, "error": told }),
+    )
 }
 
 /// `POST /launcher/resume`: the `token` of a kept sign-in.
@@ -272,5 +319,26 @@ mod tests {
         assert!(!own.to_string().contains("/srv/"), "{own}");
         assert_eq!(details(""), None, "no public address");
         assert_eq!(details(&format!("{auth}  mode: glyph\n")), None);
+    }
+
+    #[test]
+    fn details_say_whether_an_account_can_be_made() {
+        let said = |mode| {
+            let details = Details {
+                name: "Example".into(),
+                login: "https://login.example.org".into(),
+                game: "play.example.org:6560".into(),
+                public_key: None,
+                files: None,
+                client: None,
+                build: "B".into(),
+            };
+            let approval = false;
+            let said = details.said(false, SignUpRules { mode, approval });
+            said.unwrap()["make_account"].clone()
+        };
+        assert_eq!(said(SignupMode::Open), "open");
+        assert_eq!(said(SignupMode::Invite), "invite");
+        assert!(said(SignupMode::Off).is_null());
     }
 }

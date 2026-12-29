@@ -192,6 +192,90 @@ async fn invite_spent_once_and_audited() {
     assert_eq!(status.logins, 3);
 }
 
+/// The launcher makes an account by the rules of sign-up, with the page's form off, signs in to it at
+/// once, and the game asks for its name. What was typed wrong is told.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn launcher_makes_an_account() {
+    use libretrv_admin::results::{AuthStatus, CodeIssued};
+    use libretrv_admin::{AuthSignupParams, InviteCreateParams, Request, SignupMode};
+
+    let harness = Harness::start_with(Options {
+        auth: Some(libretrvd::AuthSettings::libre(&TICKET_KEY)),
+        ..Options::default()
+    })
+    .await;
+    let endpoint = harness.auth_addr();
+    let mut admin = harness.admin().await;
+    let invite = Request::InviteCreate(InviteCreateParams {
+        uses: 1,
+        days: Some(7),
+        note: None,
+        inviter: None,
+    });
+    let invite: CodeIssued = admin.call_as(&invite).await.unwrap();
+    let make = async |login: &str, password: &str, code: &str| {
+        let form = format!("login={login}&password={password}&code={code}");
+        let answer = post(endpoint, "/launcher/register", &form).await;
+        let body: serde_json::Value = serde_json::from_str(&answer.body).unwrap();
+        (answer.status, body)
+    };
+    for (login, password, code, field) in [
+        ("a", "correct+horse", invite.code.as_str(), "login"),
+        ("First", "short", &invite.code, "password"),
+        ("First", "correct+horse", "", "code"),
+        ("First", "correct+horse", "nonsense", "code"),
+    ] {
+        let (status, body) = make(login, password, code).await;
+        assert_eq!((status, &body["field"]), (400, &field.into()), "{body}");
+    }
+    let made = (200, serde_json::json!({ "waits": false }));
+    assert_eq!(make("First", "correct+horse", &invite.code).await, made);
+    let form = "username=First&password=correct+horse";
+    let signed_in = post(endpoint, "/launcher/signin", form).await;
+    let signed_in: serde_json::Value = serde_json::from_str(&signed_in.body).unwrap();
+    let shown = |harness: &Harness| {
+        let mut store = Store::open(&harness.db_path).unwrap();
+        let login = store.auth().login("First").unwrap().unwrap();
+        let account = store.accounts().get(login.account).unwrap().unwrap();
+        account.display_name
+    };
+    assert_eq!(shown(&harness), None);
+    // The game asks for the name others see.
+    let ticket = signed_in["ticket"].as_str().unwrap();
+    let mut config = config_for(TestIdentity::issued(ticket).unwrap());
+    config.names = vec!["Newbie".into()];
+    drop(login_with(harness.as_addr(), config).await);
+    assert_eq!(shown(&harness).as_deref(), Some("Newbie"));
+    let (status, body) = make("Second", "correct+horse", &invite.code).await;
+    assert_eq!(
+        (status, &body["error"]),
+        (400, &"The code is not valid.".into())
+    );
+
+    let rules = |mode, approval| {
+        let (mode, approval) = (Some(mode), Some(approval));
+        Request::AuthSignup(AuthSignupParams { mode, approval })
+    };
+    let _: AuthStatus = (admin.call_as(&rules(SignupMode::Open, false)).await).unwrap();
+    let (_, body) = make("first", "correct+horse", "").await;
+    assert_eq!(
+        (&body["field"], &body["why"]),
+        (&"login".into(), &"username-taken".into())
+    );
+    assert_eq!(make("Second", "correct+horse", "").await, made);
+    let _: AuthStatus = (admin.call_as(&rules(SignupMode::Open, true)).await).unwrap();
+    assert_eq!(make("Third", "correct+horse", "").await.1["waits"], true);
+    let _: AuthStatus = (admin.call_as(&rules(SignupMode::Off, false)).await).unwrap();
+    assert_eq!(make("Fourth", "correct+horse", "").await.0, 400);
+
+    // An address makes ten in an hour, the refused ones that got as far as the store among them.
+    for number in 0..3 {
+        let status = make(&format!("More{number}"), "correct+horse", "").await.0;
+        assert_eq!(status, 400, "{number}");
+    }
+    assert_eq!(make("Last", "correct+horse", "").await.0, 429);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn lapsed_sign_up_frees_name() {
     use libretrv_admin::results::AuthStatus;

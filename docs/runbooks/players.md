@@ -83,8 +83,9 @@ system service, `deploy/system-service.md` has the commands in order.
    each sign-up for your approval, add `--approval on` or set `auth.approval: true`; it shows in
    `trvctl account pending` as `signup-<id>`. A sign-up not finished within
    `auth.signup_window` (15 minutes) lapses and frees its username; `trvctl account list` shows
-   one in progress as "(signing up)". trvd's web page shows a sign-up form only with
-   `auth.web_signup: true`.
+   one in progress as "(signing up)". The launcher makes accounts by the
+   same rules and shows it to players unless sign-up is `off`; the game then asks for the name at
+   the first login. trvd's web page shows a sign-up form only with `auth.web_signup: true`.
 5. Accounts from before the switch keep their profiles: `trvctl account setup-code <account>`
    gives a one-use code that the player types in the box after a new username and password.
    `trvctl account password-reset <account>` gives the same kind of code for a forgotten

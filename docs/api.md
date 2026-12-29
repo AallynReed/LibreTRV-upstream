@@ -70,6 +70,7 @@ These answer whether the API is on or off.
 | Address | What it does |
 |---|---|
 | `GET /launcher.json` | The server's name, addresses and client, for `auth.public_url`, and `launcher` in `trvd.yaml` |
+| `POST /launcher/register` | Makes an account from `login`, `password` and, where sign-up is by invite, `code`. `waits` in the answer is true when an admin has to let it in first. A refusal is JSON with `error`, a sentence, and `field`, what it is about |
 | `POST /launcher/signin` | Takes `username` and `password`, and gives the game's `ticket`; with `keep=1` a `token` too |
 | `POST /launcher/resume` | Takes a `token` and gives another ticket. A refusal that ends the token has `X-LibreTRV-Ended` |
 | `POST /launcher/signout` | Forgets a `token` |
@@ -82,4 +83,4 @@ a limit the answer is 429 with `Retry-After`. `/launcher/resume` and `/launcher/
 `RateLimit-Remaining` and `RateLimit-Reset`.
 
 An error is JSON with `error`, a word for programs, and `message`, a sentence. The launcher's addresses answer an error
-with plain text. Pages of any site may call `/api/v1/` and `/launcher.json`, those of `api.sites` the sign-in too.
+with plain text, but for `/launcher/register`, which takes 10 sign-ups an hour. Pages of any site may call `/api/v1/` and `/launcher.json`, those of `api.sites` the sign-in too.
