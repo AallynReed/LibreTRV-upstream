@@ -191,6 +191,11 @@ pub(super) type ShrineColumn = (Vec<(i32, Option<Cell>)>, Vec<(i32, Vec<u8>)>);
 /// blocks (the capture's mining pits stood some 20 to 50 blocks from Sebastian).
 const AROUND: [i32; 2] = [20, 52];
 
+/// How far apart the places tried for a pad afloat lie, in blocks.
+const AFLOAT_STEP: i32 = 12;
+/// How many of those steps out a pad afloat is tried.
+const AFLOAT_STEPS: i32 = 12;
+
 /// The points drawn for a later point of interest before the hex holds no more of it.
 const AROUND_TRIES: u64 = 12;
 
@@ -443,6 +448,9 @@ impl AdventureGround {
             let lowest = shape.plug.pos[1] - shape.bounds.min[1];
             return Some(at([x, z]).with_floor(top + lowest));
         }
+        if spawn && self.starts_afloat(hex) {
+            return Some(at(self.spawn_column()).on_sea(self.sea_level()));
+        }
         if spawn && self.gem_rules().is_some() {
             // A gem world's start pad floats on its sea, its plug on the arrival's square's
             // centre (at y 101).
@@ -475,6 +483,37 @@ impl AdventureGround {
                 .iter()
                 .all(|other| !other.meets(low, high, CLEAR_MARGIN))
         };
+        if self.starts_afloat(hex) {
+            // Off the zone's isles, the nearest place that is; else where the least land lies.
+            let sea = self.sea_level();
+            let land = |placed: &PlacedDungeon| {
+                let ([x0, z0], [x1, z1]) = placed.extent();
+                let along = |low: i32, high: i32| (low..high).step_by(4).chain([high]);
+                let columns = along(x0, x1).flat_map(|x| along(z0, z1).map(move |z| (x, z)));
+                (columns.filter(|&(x, z)| self.levels_planned(x, z).base >= sea)).count()
+            };
+            let mut out: Vec<[i32; 2]> = (-AFLOAT_STEPS..=AFLOAT_STEPS)
+                .flat_map(|x| (-AFLOAT_STEPS..=AFLOAT_STEPS).map(move |z| [x, z]))
+                .collect();
+            out.sort_by_key(|[x, z]| x * x + z * z);
+            let out = (out.into_iter())
+                .map(|[x, z]| [site[0] + x * AFLOAT_STEP, site[1] + z * AFLOAT_STEP]);
+            let mut best: Option<(usize, PlacedDungeon)> = None;
+            for point in points.iter().copied().chain(out) {
+                let placed = at(point).on_sea(sea);
+                if self.fits(hex, &placed).is_err() || !clear(&placed) {
+                    continue;
+                }
+                let land = land(&placed);
+                if best.as_ref().is_none_or(|(least, _)| land < *least) {
+                    best = Some((land, placed));
+                }
+                if land == 0 {
+                    break;
+                }
+            }
+            return best.map(|(_, placed)| placed);
+        }
         points.into_iter().find_map(|point| {
             let (placed, _) = self.on_ground(at(point))?;
             self.fits(hex, &placed).ok()?;
@@ -521,7 +560,8 @@ impl AdventureGround {
         z: i32,
     ) -> impl Iterator<Item = (i32, i32, i32, Level)> {
         let reaching = self.shrines.meeting([x, z], [x, z], FLOOR_RAMP_MOST);
-        reaching.map(move |shrine| {
+        let grounded = |shrine: &&Shrine| !self.starts_afloat(shrine.hex);
+        reaching.filter(grounded).map(move |shrine| {
             let dungeon = &shrine.dungeon;
             (
                 dungeon.reach(x, z),

@@ -49,26 +49,29 @@ struct Settled {
     flowed: Vec<(BlockPos, Cell, Cell)>,
 }
 
-/// Uber 12's world of seed 0, whose Giantlands sea pours over lower ground some 70 blocks from
-/// the spawn, and player 1 in it at the spawn, looking at the spill and sent every column due: its
-/// column goes among the first, while the tick still has looks to settle it with.
+/// The topmost adventure world of seed 0 whose sea pours over lower ground near the spawn, and
+/// player 1 in it at the spawn, looking at the spill and sent every column due: its column goes
+/// among the first, while the tick still has looks to settle it with.
 fn settled(t: &mut Harness) -> Settled {
-    let world = t
-        .registry
-        .fixed_tier_world(&mut t.store, ZoneLevel::MAX)
-        .unwrap();
-    let ground = t.instance(world).adventure_ground().unwrap();
-    let [sx, sz] = ground.spawn_column();
     let reach = (RADIUS / 16) as i32 - 1;
-    let mut near: Vec<(i32, [i32; 2])> = Vec::new();
-    for (dx, dz) in (-reach..=reach).flat_map(|dx| (-reach..=reach).map(move |dz| (dx, dz))) {
-        let origin = libretrv_world::column_origin(sx + dx * 16, sz + dz * 16);
-        let far = dx * dx + dz * dz;
-        if far <= reach * reach && !ground.loose_liquids(origin).is_empty() {
-            near.push((far, origin));
+    let mut spills = (1..=14).rev().filter_map(|tier| {
+        let level = ZoneLevel::new(tier).unwrap();
+        let world = t.registry.fixed_tier_world(&mut t.store, level).unwrap();
+        let ground = t.instance(world).adventure_ground().unwrap();
+        let [sx, sz] = ground.spawn_column();
+        let mut near: Vec<(i32, [i32; 2])> = Vec::new();
+        for (dx, dz) in (-reach..=reach).flat_map(|dx| (-reach..=reach).map(move |dz| (dx, dz))) {
+            let origin = libretrv_world::column_origin(sx + dx * 16, sz + dz * 16);
+            let far = dx * dx + dz * dz;
+            if far <= reach * reach && !ground.loose_liquids(origin).is_empty() {
+                near.push((far, origin));
+            }
         }
-    }
-    let &(_, origin) = near.iter().min().expect("a sea that pours near the spawn");
+        let (_, origin) = near.into_iter().min()?;
+        Some((world, [sx, sz], origin))
+    });
+    let (world, [sx, sz], origin) = spills.next().expect("a sea that pours near a spawn");
+    drop(spills);
     let layer = t.instance(world).flow_counts().layer;
     assert_eq!(layer, 0, "nothing flowed before a send");
 
@@ -142,34 +145,43 @@ fn generated_spill_survives_edits() {
     let mut t = generated();
     let Settled { world, flowed, .. } = settled(&mut t);
     let shown = |t: &Harness, pos| t.instance(world).cell_at(pos, false).unwrap();
+    let mut now = Instant::now();
+    let mut run_dry = |t: &mut Harness| {
+        while t.instance(world).flow_counts().queued > 0 {
+            now += TICK;
+            t.registry.tick(now);
+        }
+    };
+    // The columns beside it flow on after the send, and reach the cells at its edge.
+    run_dry(&mut t);
+    let flowed: Vec<(BlockPos, Cell)> = (flowed.iter())
+        .map(|&(pos, ..)| (pos, shown(&t, pos)))
+        .collect();
     let around = |pos: BlockPos| {
         let sides = [(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 1, 0)];
         sides.map(|(dx, dy, dz)| BlockPos::new(pos.x + dx, pos.y + dy, pos.z + dz))
     };
     let open = (flowed.iter())
-        .flat_map(|&(pos, ..)| around(pos))
-        .find(|&pos| shown(&t, pos).kind == 0)
-        .expect("an open cell beside the spill or over it");
+        .flat_map(|&(pos, _)| around(pos))
+        // A block under a flowed cell would let that cell rest, still.
+        .find(|&pos| {
+            let above = BlockPos::new(pos.x, pos.y + 1, pos.z);
+            shown(&t, pos).kind == 0 && !flowed.iter().any(|&(at, _)| at == above)
+        })
+        .expect("an open cell beside the spill or over it, not under it");
     t.edit(1, open, RED).unwrap();
     assert!(
         t.instance(world).flow_counts().queued > 0,
         "the change woke the spill"
     );
-    let mut now = Instant::now();
-    loop {
-        now += TICK;
-        t.registry.tick(now);
-        if t.instance(world).flow_counts().queued == 0 {
-            break;
-        }
-    }
-    for &(pos, _, was) in &flowed {
+    run_dry(&mut t);
+    for &(pos, was) in &flowed {
         assert_eq!(shown(&t, pos), was, "{pos:?} stays");
     }
 }
 
 /// The land worlds' fishing pools (`libretrv_world::adventure::pools`, tuning.yaml `land_pools`).
-/// Uber 12's world of seed 0, whose catalog holds a made-up `normal_mix` pool item of each liquid
+/// Uber 11's world of seed 0, whose catalog holds a made-up `normal_mix` pool item of each liquid
 /// but lava, lays pools no two within the spacing. Each stands at its liquid's surface with air
 /// over it. Its column holds the pool's cell and body there, as a cell read alone does.
 #[test]
@@ -201,7 +213,7 @@ fn fishing_pools_on_liquid_surfaces() {
     let blocks = BlockCatalog::from_palette(&palette()).unwrap();
     let blocks = blocks.with_items(&items).unwrap();
     let blocks = blocks.with_bodies(bodied, &items).unwrap();
-    let world = TierWorld::new(ZoneLevel::MAX, 0);
+    let world = TierWorld::new(ZoneLevel::new(14).unwrap(), 0);
     let ground = AdventureGround::new(world, crate::worlds::template()).unwrap();
     let ground = ground.with_pools(LandPools::of(Data::builtin(), &blocks));
     let pools = ground.pools_in([-3_072, -3_072], [3_071, 3_071]);

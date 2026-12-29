@@ -141,6 +141,59 @@ fn tutorial_ground() -> AdventureGround {
     g.with_shrines(&tutorial_pads())
 }
 
+/// Uber 12 starts at sea: each of its nine starting hexes has its pad afloat, the plug a block over
+/// the water, as in the recorded world (seed 4248257127: the armorforge, bench and signs in the
+/// same places). Its land is what a column holds, read alone or whole.
+#[test]
+fn uber_12_pads_float() {
+    let mut source = MemoryPieces::default();
+    let deck = (-20..=20).flat_map(|x| (-20..=20).map(move |z| voxel([x, 8, z], 3, 0)));
+    let deck = deck.chain([voxel([0, 0, 0], PLUG, 0)]).collect();
+    let deck = pad("maxuber", deck, &[], &mut source);
+    let data = KitData::builtin().spawn_shrines.clone();
+    let name = data.pad_of("maxuber").to_owned();
+    assert_eq!(name, "shrine/maxuber/spawn_pad_01_startingzone");
+    let pads = ShrinePads::new(vec![(name.clone(), deck)], Arc::new(source), data);
+    for seed in [4_248_257_127, 7, 99] {
+        let world = TierWorld::new(crate::worlds::ZoneLevel::MAX, seed);
+        let g = AdventureGround::new(world, template()).unwrap();
+        let g = g.with_shrines(&pads);
+        assert_eq!(g.shrines().len(), 9, "{seed}");
+        let sea = g.sea_level();
+        for shrine in g.shrines() {
+            assert_eq!(shrine.pad, name);
+            let [x, y, z] = shrine.dungeon.origin;
+            assert_eq!(y, sea + 1, "{:?}", shrine.hex);
+            // Water under the deck and round it.
+            let column = g.column(crate::columns::column_origin(x, z)).unwrap();
+            let [lx, lz] = [x, z].map(|v| v.rem_euclid(16) as usize);
+            let kind = |y: i32| column.cell(lx, y as usize, lz).map(|cell| cell.kind);
+            assert_eq!(kind(y + 8), Some(51), "{seed}: {:?}", shrine.hex);
+            // The arrival's stands on its column, an islet's or not.
+            let dry = g.solid(x, sea, z);
+            assert!(
+                !dry || shrine.hex == g.spawn_hex,
+                "{seed}: {:?}",
+                shrine.hex
+            );
+        }
+        let [x, z] = g.spawn_column();
+        assert_eq!(g.plateau(), sea);
+        for (x, z) in [(x, z), (x + 90, z), (x - 230, z + 170)] {
+            let origin = crate::columns::column_origin(x, z);
+            let column = g.column(origin).unwrap();
+            for (lx, lz) in (0..16).flat_map(|lx| (0..16).map(move |lz| (lx, lz))) {
+                let (x, z) = (origin[0] + lx, origin[1] + lz);
+                for y in 1..140 {
+                    let held = column.cell(lx as usize, y as usize, lz as usize);
+                    let held = held.unwrap_or(crate::columns::AIR_CELL);
+                    assert_eq!(g.cell(x, y, z), held, "({x}, {y}, {z})");
+                }
+            }
+        }
+    }
+}
+
 /// The mining pits the ground stands.
 fn pits(g: &AdventureGround) -> impl Iterator<Item = &super::Shrine> {
     (g.shrines().iter()).filter(|shrine| shrine.pad.starts_with("tutorial/mining_pit/"))
