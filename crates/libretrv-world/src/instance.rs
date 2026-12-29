@@ -477,6 +477,19 @@ pub(crate) struct Death {
     pub(crate) killer: EntityId,
 }
 
+/// What was cleared, by which its experience goes ([`Sim::clear_experience`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Cleared {
+    /// A lesser quest inside a dungeon.
+    Room,
+    /// A lair, or anything else of one quest.
+    Lair,
+    /// A dungeon's main boss.
+    Large,
+    /// The Everdark's Shadow Colosseum.
+    Colosseum,
+}
+
 impl Death {
     /// A death at `at`, its respawn not yet weighed, with no tombstone.
     pub(crate) fn at(at: Instant) -> Self {
@@ -4926,6 +4939,11 @@ impl Instance {
             .as_ref()
             .map_or(chest_at, |(_, granted, _)| *granted);
         let (traps, room, class) = (run.traps.clone(), run.room, run.dungeon.class);
+        let cleared = match class {
+            _ if crate::invasions::colosseum_of(&run.dungeon).is_some() => Cleared::Colosseum,
+            crate::dungeons::KitClass::Large => Cleared::Large,
+            _ => Cleared::Lair,
+        };
         let run_chest = run.chest;
         let kit = run.dungeon.kit.name.clone();
         let room_run = room.and_then(|room| self.pads()?.runs().get(room));
@@ -4978,7 +4996,7 @@ impl Instance {
                         chest,
                     };
                     events.push(Outgoing::new(session, done));
-                    events.extend(self.sim.clear_experience(session, zone, class, per_kill));
+                    events.extend(self.sim.clear_experience(session, zone, cleared, per_kill));
                 }
             }
             let id = self.sim.ids.next();
