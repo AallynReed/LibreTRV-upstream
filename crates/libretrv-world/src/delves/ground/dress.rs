@@ -41,8 +41,8 @@ pub struct DressingData {
 pub struct Trophies {
     pub kind: u16,
     pub high: u32,
-    /// Their cells by the start's name, in its frame.
-    pub walls: BTreeMap<String, Vec<[i32; 3]>>,
+    /// Their cells by the start's name, each with the wall it hangs on, in the start's frame.
+    pub walls: BTreeMap<String, Vec<([i32; 3], Face)>>,
     /// The trophy of each creature, by its path prefab's name.
     pub of: BTreeMap<String, String>,
 }
@@ -1334,10 +1334,10 @@ fn hang_trophies(lay: &mut Laying<'_>, creatures: &[String]) {
     let Some((start, cells)) = cells else {
         return;
     };
-    for (creature, &cell) in creatures.iter().zip(cells) {
-        let at = start.world(cell);
+    for (creature, &(cell, wall)) in creatures.iter().zip(cells) {
+        let (at, wall) = (start.world(cell), start.orient.face(wall));
         let trophy = rules.of.get(creature).filter(|_| lay.grid.air(at));
-        let (Some(trophy), Some(&wall)) = (trophy, lay.walls(at).first()) else {
+        let Some(trophy) = trophy.filter(|_| lay.walls(at).contains(&wall)) else {
             continue;
         };
         let rot = lay.data.wall_rotation;
@@ -1720,11 +1720,19 @@ mod tests {
             ("TheDepths", 167, false, 1100, 386, 98, 0, 0),
             ("CastleCatastra", 127, false, 0, 0, 13, 230, 0),
         ];
-        let mut sums = [[0usize; 5]; 2];
-        // Sheet cells (flowing, not falling) and those of level 2 or more beside dry cave air at
-        // their height while on a floor. Such a pool isn't filled.
-        let mut sheet = [0usize; 2];
-        for (biome, depth, vault, ores, showing, plants, k59, flowing) in tiers {
+        let count = |&(biome, depth, vault, ores, showing, plants, k59, flowing): &(
+            &str,
+            u32,
+            bool,
+            usize,
+            usize,
+            usize,
+            usize,
+            usize,
+        )| {
+            // Sheet cells (flowing, not falling) and those of level 2 or more beside dry cave air
+            // at their height while on a floor. Such a pool isn't filled.
+            let mut sheet = [0usize; 2];
             let ground = ground_on(Arc::clone(&rooms), biome, depth, vault, 0xF0 + depth as u64);
             let liquid = &row_of(biome).liquid;
             let open = |c: Cell| {
@@ -1743,7 +1751,7 @@ mod tests {
             // Its creatures' trophies hang by the start's deltaliths.
             let (start, rules) = (&region.placements[0], &all.dressing.trophies);
             let walls = &rules.walls[&start.template.name];
-            for (&cell, creature) in walls.iter().zip(["trog_frog", "bee"]) {
+            for (&(cell, _), creature) in walls.iter().zip(["trog_frog", "bee"]) {
                 let hung = ground.dressing(0).unwrap().cell(start.world(cell));
                 let (cell, body) = hung.unwrap_or_else(|| panic!("{biome}: no {creature}"));
                 let body = String::from_utf8_lossy(body.as_deref().unwrap());
@@ -1811,10 +1819,16 @@ mod tests {
                 assert_eq!(ours[4], 0, "{biome}{depth}");
             }
             assert!(2 * ours[1] >= showing, "{biome}{depth}: {ours:?}");
-            for (k, n) in capture.into_iter().enumerate() {
+            (ours, capture, sheet)
+        };
+        let mut sums = [[0usize; 5]; 2];
+        let mut sheet = [0usize; 2];
+        for (ours, capture, wet) in libretrv_content::share::share_out(&tiers, count) {
+            for k in 0..5 {
                 sums[0][k] += ours[k];
-                sums[1][k] += n;
+                sums[1][k] += capture[k];
             }
+            sheet = [sheet[0] + wet[0], sheet[1] + wet[1]];
         }
         // Across them all: ores showing within a quarter, about a fifth of them; the plants within
         // 5 %; the stacked decor of kind 59 within 15 %.
