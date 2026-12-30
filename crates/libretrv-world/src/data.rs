@@ -1746,6 +1746,9 @@ struct Chests {
     large: String,
     #[serde(default)]
     own: Vec<String>,
+    /// The loot items a chest of `own` with no loot itself pays by ([`Data::chest_loot_items`]).
+    #[serde(default)]
+    loot_items: BTreeMap<String, Vec<String>>,
 }
 
 /// data/loot.yaml: what loot gives.
@@ -2957,6 +2960,13 @@ impl Data {
         &self.props.chests.own
     }
 
+    /// The loot items one of which each looter of the chest `prefab` gets the loot of, in place of
+    /// the chest's own (biomes.yaml's `props.chests.loot_items`); none for a chest that pays itself.
+    #[must_use]
+    pub fn chest_loot_items(&self, prefab: &str) -> &[String] {
+        (self.props.chests.loot_items.get(prefab)).map_or(&[], Vec::as_slice)
+    }
+
     /// The prefab of every dungeon prop biomes.yaml names, which the world reads for its tags, its
     /// hits and its body.
     pub fn prop_prefabs(&self) -> impl Iterator<Item = &String> {
@@ -2979,6 +2989,7 @@ impl Data {
             recipe,
             large,
             own,
+            loot_items,
         } = chests;
         let props = [
             lair,
@@ -2994,7 +3005,7 @@ impl Data {
             prism,
             vault,
         ];
-        props.into_iter().chain(own)
+        (props.into_iter().chain(own)).chain(loot_items.values().flatten())
     }
 }
 
