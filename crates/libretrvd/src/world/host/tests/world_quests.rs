@@ -84,8 +84,8 @@ fn quest_end_credits_once() {
     );
 }
 
-/// The quest names trvd's worlds produce, ASCII case folded: data/world_quests.yaml's assaults and
-/// swarms, the delves' boss rows, the Shadow Tower's room assaults and Titans, the Everdark's
+/// The quest names trvd's worlds produce, ASCII case folded: data/world_quests.yaml's assaults,
+/// swarms and kill quests, the delves' boss rows, the Shadow Tower's room assaults and Titans, the Everdark's
 /// Colosseum.
 pub(super) fn produced_quests() -> BTreeSet<String> {
     use libretrv_world::delves::{DelveData, plan};
@@ -95,6 +95,7 @@ pub(super) fn produced_quests() -> BTreeSet<String> {
     let delves = &DelveData::builtin().plan.bosses.rows;
     let quests = WorldQuests::builtin();
     (quests.assault_names().chain(quests.swarm_names()))
+        .chain(quests.kills.iter().map(|kill| kill.quest.as_str()))
         .map(str::to_owned)
         .chain(delves.iter().map(|(boss, ..)| plan::lair_entry(boss)))
         .chain(tower.floor_types.iter().map(|kind| kind.quest.clone()))
