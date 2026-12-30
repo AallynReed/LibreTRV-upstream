@@ -573,7 +573,7 @@ mod tests {
     /// The archive's rooms (`TRV_DUNGEON_ARCHIVE`, with `TRV_INSTALL`'s prefabs; skipped without),
     /// on the first tier of three runs. They are walked through as a player walks them, the player
     /// standing 8 s at each room point. Mobs walk home round the rock, not into it. A stuck second
-    /// (sent a pace, came under a quarter of it) comes on fewer than 1 in 16 of their ticks home.
+    /// (sent a pace, came under a quarter of it) comes on fewer than 1 in 20 of their ticks home.
     /// So no more mobs lose aggro and keep walking into a wall. In the first run's lair each delve
     /// boss is fought by a player who keeps 3 blocks off it. The boss backs off round the rock and
     /// lands its hits from afar (no boss that keeps running into a wall).
@@ -693,7 +693,7 @@ mod tests {
             }
         }
         println!("{rock:?}");
-        if rock.home_stuck * 16 > rock.home_ticks {
+        if rock.home_stuck * 20 > rock.home_ticks {
             faults.push(format!("into the rock on the way home: {rock:?}"));
         }
         assert!(faults.is_empty(), "{faults:#?}");
