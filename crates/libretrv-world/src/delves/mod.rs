@@ -742,6 +742,7 @@ pub struct Creation {
     pub f10: i64,
     pub private_f4: f32,
     pub score_per_depth: f32,
+    pub challenge_over: f32,
     pub types: CreationTypes,
 }
 

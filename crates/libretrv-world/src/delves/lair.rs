@@ -318,6 +318,9 @@ pub struct Lines {
     pub challenge_mode: i64,
     pub late_on_path: String,
     pub late_in_lair: String,
+    /// At a Challenge Delve's boss's death, before `complete`: in time, or past a deadline.
+    pub deeper: String,
+    pub missed: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -1203,6 +1206,23 @@ pub(crate) fn died(instance: &mut Instance, mob: EntityId, now: Instant) -> Vec<
     }
     let mut events = ring_spawns(instance, n, lair.sets.of(outcome), now);
     events.extend(super::hooks::on_boss_death(instance, n, mob, now));
+    // A Challenge Delve's step: deeper for a boss killed in time.
+    let mode = instance
+        .delve()
+        .map(|delve| delve.service().state().scalars.mode);
+    if mode == Some(lair.lines.challenge_mode) {
+        let key = if tier.late {
+            &lair.lines.missed
+        } else {
+            &lair.lines.deeper
+        };
+        let line = WorldEvent::Delve(DelveEvent::Loc {
+            key: key.clone(),
+            f0: 0,
+            args: Vec::new(),
+        });
+        events.extend(instance.to_all(&line));
+    }
     events.extend(instance.to_all(&info(&lair.lines.complete)));
     let point = tier.point;
     let cell = point.map(|v| v.floor() as i32);

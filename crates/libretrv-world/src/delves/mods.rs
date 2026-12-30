@@ -1218,13 +1218,13 @@ mod tests {
                 ..Prefab::default()
             },
         ]);
-        for deco in ["02", "03"] {
+        for deco in ["02", "03", "04"] {
             let path =
                 format!("abilities/delve/mutators/tier_player_set_incomingdamagemod_t{deco}");
             prefabs.push(stats(&path, f32::MIN, terror.to_vec(), false));
         }
-        for deco in ["01", "03"] {
-            let path = format!("abilities/delve/mutators/tier_player_sub_flasks_{deco}");
+        for deco in ["set_flasks_0", "sub_flasks_01", "sub_flasks_03"] {
+            let path = format!("abilities/delve/mutators/tier_player_{deco}");
             prefabs.push(stats(&path, f32::MIN, Vec::new(), false));
         }
         prefabs
