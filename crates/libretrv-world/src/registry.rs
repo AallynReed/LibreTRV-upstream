@@ -4390,13 +4390,9 @@ impl Registry {
         if broken.is_empty() {
             return Vec::new();
         }
-        // A delve handles its own chests (crate::delves::chests), except a castle plugin's, which
-        // pays as a dungeon chest of its prefab (crate::delves::objects).
-        let plugin =
-            crate::dungeon_runs::Prop::Delve(crate::delves::devices::DeviceKind::PluginChest);
-        let (delve, broken): (Vec<_>, Vec<_>) = (broken.into_iter()).partition(|chest| {
-            matches!(chest.prop, crate::dungeon_runs::Prop::Delve(_)) && chest.prop != plugin
-        });
+        // A delve handles its own chests (crate::delves::chests).
+        let (delve, broken): (Vec<_>, Vec<_>) = (broken.into_iter())
+            .partition(|chest| matches!(chest.prop, crate::dungeon_runs::Prop::Delve(_)));
         let paid = self.pay_delve_chests(world, delve, now);
         let Some(instance) = self.instances.get_mut(&world) else {
             return paid;
@@ -4408,9 +4404,7 @@ impl Registry {
         let chests: Vec<_> = (broken.into_iter())
             .map(|chest| {
                 let (by, at, prop) = (chest.by, chest.at, chest.prop);
-                // A plugin chest's prefab is its device's.
-                let device = instance.sim.ents.device.get(&chest.entity);
-                let path = device.map_or(content.data.prop_prefab(prop), |device| &device.prefab);
+                let path = content.data.prop_prefab(prop);
                 let prefab = content.prefabs.get(path);
                 let loot = prefab.and_then(|prefab| prefab.loot);
                 let reach = loot.map_or(near.reach, |loot| loot.reach);

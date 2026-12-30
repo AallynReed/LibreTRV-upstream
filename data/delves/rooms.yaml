@@ -156,19 +156,14 @@ stamps:
 # - station: served by the host's crafting stations (its 0x98/0x7A: Fi's Key, the weekly Castle Catastra
 #   crystals, the season's mount), or as a store by its row of merchants.yaml's `placed` (Griff, Field Merchant,
 #   seen at the stall of depth 127);
-# - deco: only stands (the depths' bubblers, their dressing's);
-# - chest: breaks at its prefab's MaxHealth in hits (3) and pays as a dungeon chest. It gives its
-#   0x4E f7 pieces (2) to each player within its f19 (45), and its 0xD4 tags' rolls. loot_tags.yaml
-#   has lairchest, raredrop and the fluxrocks, not smallchest nor
-#   delve_castle_catastrophe_crystals_chest: unknown. That is a dungeon chest's way, its prefab
-#   being one. Not stood: the Reinforced Gemerald Cache
-#   (gameplay/chest_delve_castle_catastra_keyed), a lock one Fi's Key opens for every player near it
-#   (its sign and 0x172). No lock here models it (the vault's opens per member, its members fixed at
-#   its birth), and its loot item's own tag is unknown.
+# - deco: only stands (the depths' bubblers, their dressing's).
+# Not stood: the ribcage's and the skull's small chest (gameplay/chest_delve_castle_catastra_small), as the one tier
+# recorded has 11 ribcages and neither a chest nor a chest's cell at any; and the Reinforced Gemerald Cache
+# (gameplay/chest_delve_castle_catastra_keyed), a lock one Fi's Key opens for every player near it (its sign and 0x172),
+# which no lock here models, and whose loot item's own tag is unknown.
 objects:
   npc/delve/merchant_catastrophe: station
   placeable/deco/depths_bubbler_floor_interactive: deco
   placeable/deco/depths_bubbler_big_floor_interactive: deco
   placeable/deco/depths_bubbler_big_ceiling_interactive: deco
   placeable/crafting/delve/catastrophe_workbench_mini_interactive: station
-  gameplay/chest_delve_castle_catastra_small: chest

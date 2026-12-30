@@ -40,8 +40,6 @@ pub struct RoomsData {
 pub enum ObjectRole {
     /// A crafting station the host serves.
     Station,
-    /// A chest that breaks and pays as a dungeon chest.
-    Chest,
     /// A thing that only stands and moves by itself (the depths' bubblers).
     Deco,
 }
