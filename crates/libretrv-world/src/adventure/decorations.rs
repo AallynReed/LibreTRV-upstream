@@ -835,6 +835,10 @@ pub struct Growth {
     /// The blueprints whose origin stands this many blocks lower on the ground than another's.
     #[serde(default)]
     pub sunk: BTreeMap<String, i32>,
+    /// The share of a blueprint's that stays on a ground's top, by the top's block kind and value:
+    /// all of them on a top it doesn't name.
+    #[serde(default)]
+    pub tops: BTreeMap<String, Vec<(u16, u32, f64)>>,
 }
 
 /// One level's growth ([`Growth::upper`], [`Growth::hanging`]): per 10,000 of the zone's block
@@ -870,6 +874,14 @@ impl Growth {
         std::iter::once((GrowthLevel::Ground, self.density, &self.kinds[..]))
             .chain(level(GrowthLevel::Upper, self.upper.as_ref()))
             .chain(level(GrowthLevel::Hanging, self.hanging.as_ref()))
+    }
+
+    /// The share of the blueprint `name`'s that stays on a ground whose top is `cell`
+    /// ([`Growth::tops`]).
+    pub fn stays(&self, name: &str, cell: Cell) -> f64 {
+        let rows = self.tops.get(name).into_iter().flatten();
+        let mut own = rows.filter(|&&(kind, value, _)| (kind, value) == (cell.kind, cell.data));
+        own.next().map_or(1.0, |&(_, _, share)| share)
     }
 
     /// Every blueprint name of its layers.
