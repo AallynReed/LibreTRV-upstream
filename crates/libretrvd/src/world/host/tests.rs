@@ -2709,6 +2709,7 @@ mod prefs;
 mod progression;
 mod protection;
 mod quest_ledger;
+mod rally_blade;
 mod rested;
 mod riding;
 mod sessions;
