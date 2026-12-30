@@ -265,6 +265,20 @@ gl_5star_key:
       item/mount/rocket_saucer_notrade: [1, 1]
       item/pet/griffon_sunderer: [1, 1]
       item/pet/punchbot_tsaucer_notrade: [1, 1]
+# The Surfaced Depths Cache of Uber 12's five-star dungeons, by its keys' loot items, whose other tags are a large chest's.
+# Seen in 15 openings with the plain key (always a core and one Runic Key Fragment more) and 13 with the sparkling one.
+# Three or four Depths Souls beside them in all four of one recording have no row: whose they are isn't known.
+runecrafting_5star_cache:
+  - {items: {item/crafting/deep_core: [1, 1]}}
+  - {items: {item/crafting/runekeyfragment: [1, 1]}}
+runecrafting_5star_cache_sparkling:
+  - {items: {item/crafting/deep_core: [3, 7]}, odds: [5, 0, 7, 0, 1]}
+  - {items: {item/crafting/ore_deep: [3, 7]}, odds: [7, 0, 2, 0, 4]}
+  - {items: {item/crafting/runecrafting/rune_fragment: [3, 7]}, odds: [8, 0, 3, 0, 2]}
+# Its dungeons' bosses' trophies: one seen, the clam's, in some 58 deaths. The rate is a guess.
+biped_tail_depths_air_boss_trophy: [{chance: 1.4, items: {placeable/deco/depths/deco_trophy_biped_tail_depths_air_boss: [1, 1]}}]
+clam_depths_fire_boss_trophy: [{chance: 1.4, items: {placeable/deco/depths/deco_trophy_clam_depths_fire_boss: [1, 1]}}]
+crab_depths_water_boss_trophy: [{chance: 1.4, items: {placeable/deco/depths/deco_trophy_crab_depths_water_boss: [1, 1]}}]
 # The Forbidden Spires' dragon ogres and jade creatures (wiki: rare); the rate is a guess.
 phoenixfeather: [{chance: 2, items: {item/phoenixfeather: [1, 1]}}]
 dragonscaleblue: [{chance: 2, items: {item/dragonscale_blue: [1, 1]}}]
