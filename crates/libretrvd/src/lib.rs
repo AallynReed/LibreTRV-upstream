@@ -24,6 +24,7 @@ pub mod notify;
 pub(crate) mod operations;
 pub(crate) mod pending;
 pub mod protocol;
+pub(crate) mod pvp_queue;
 pub(crate) mod pvp_teams;
 pub(crate) mod queue;
 pub(crate) mod reach;
