@@ -118,17 +118,6 @@ largechest:
 # shares, by the factor as the rest. Seen at levels 2, 6, 7 and 11 to 15; at Uber 12 20 of the fourteenth and 11 of the
 # fifteenth depth.
 smallchest: [*gateway_2, *gateway_3, *gateway_4, *gateway_5, *gateway_6, *gateway_7, *gateway_8, *gateway_9, *gateway_10, *gateway_11, *gateway_12, *gateway_13, *gateway_14, *gateway_15, *gateway_16]
-# The Uplands' five-star chests. The small one's Crystal gear: seen in 1,103 of 21,528 shares at a factor of 1.5 at
-# level 13. The Unstable Sunder-Ark Cache's (item/key/giantlands_01_loot, a factor of 1): 25 of 136 with it, 37 with
-# another key and 16 with Sundercharge Crystals. Crystal 4 "in the Sundered Uplands at Uber 11" is the wiki's, its
-# weight chosen here.
-gl_5star_crystal_small:
-  - {zones: [0, 13], per_unit: 3.44, crystal: {Crystal1: 945, Crystal2: 123, Crystal3: 44}}
-  - {zones: [14, 15], per_unit: 3.44, crystal: {Crystal1: 945, Crystal2: 123, Crystal3: 44, Crystal4: 15}}
-gl_5star_crystal: [{per_unit: 15.5, crystal: {Crystal1: 17, Crystal2: 6, Crystal3: 1}}]
-gl_5star_key:
-  - {per_unit: 27, items: {item/key/giantlands_01: [1, 1]}}
-  - {per_unit: 12, items: {item/crafting/gl_sundercharge_crystal: [1, 2]}, odds: [13, 3]}
 # Geode's five-star chests: a fourth Glim (seen in all 260 small and 57 large ones). Their Crystal gear is Geode's land's.
 geode_5star_sub: [{items: {item/crafting/warpseed: [1, 1]}}]
 # Geode's world bosses' chests (item/key/worldboss_*_loot), 11 shares at levels 13 to 15.
@@ -333,6 +322,20 @@ clam_depths_air_trophy: [{chance: 1.4, items: {placeable/deco/depths/deco_trophy
 dragonfly_depths_fire_trophy: [{chance: 1.4, items: {placeable/deco/depths/deco_trophy_dragonfly_depths_fire: [1, 1]}}]
 observer_depths_air_trophy: [{chance: 1.4, items: {placeable/deco/depths/deco_trophy_observer_depths_air: [1, 1]}}]
 crab_depths_water_trophy: [{chance: 1.4, items: {placeable/deco/depths/deco_trophy_crab_depths_water: [1, 1]}}]
+# The Uplands' five-star chests. The small one's Crystal gear: seen in 1,103 of 21,528 shares at a factor of 1.5 at
+# level 13. The Unstable Sunder-Ark Cache's (item/key/giantlands_01_loot, a factor of 1): 25 of 136 with it, 37 with
+# another key and 16 with Sundercharge Crystals. Crystal 4 "in the Sundered Uplands at Uber 11" is the wiki's, its
+# weight chosen here.
+gl_5star_crystal_small:
+  - {zones: [0, 13], per_unit: 3.44, crystal: {Crystal1: 945, Crystal2: 123, Crystal3: 44}}
+  - {zones: [14, 15], per_unit: 3.44, crystal: {Crystal1: 945, Crystal2: 123, Crystal3: 44, Crystal4: 15}}
+gl_5star_crystal: [{per_unit: 15.5, crystal: {Crystal1: 17, Crystal2: 6, Crystal3: 1}}]
+gl_5star_key:
+  - {per_unit: 27, items: {item/key/giantlands_01: [1, 1]}}
+  - {per_unit: 12, items: {item/crafting/gl_sundercharge_crystal: [1, 2]}, odds: [13, 3]}
+  # What their names say of the Sunderer and its saucers. A guess: none in the 136.
+  - {per_unit: 1, one: true, items: {item/mount/ufo_sunderer: [1, 1], item/mount/rocket_saucer_notrade: [1, 1],
+     item/pet/griffon_sunderer: [1, 1], item/pet/punchbot_tsaucer_notrade: [1, 1]}}
 # The Forbidden Spires' dragon ogres and jade creatures (wiki: rare); the rate is a guess.
 phoenixfeather: [{chance: 2, items: {item/phoenixfeather: [1, 1]}}]
 dragonscaleblue: [{chance: 2, items: {item/dragonscale_blue: [1, 1]}}]
@@ -510,6 +513,7 @@ giantlandstrophy_caterpillarashen: [{per_unit: 0.6, items: {placeable/deco/giant
 giantlandstrophy_clamashen: [{per_unit: 0.6, items: {placeable/deco/giantlands/deco_trophy_giantlands_clam_ashen: [1, 1]}}]
 giantlandstrophy_crabashen: [{per_unit: 0.6, items: {placeable/deco/giantlands/deco_trophy_giantlands_crab_ashen: [1, 1]}}]
 giantlandstrophy_empowered_caterpillarashen: [{chance: 5, items: {placeable/deco/giantlands/deco_trophy_giantlands_emp_caterpillar_ashen: [1, 1]}}]
+giantlandstrophy_foxspiritradiantfish: [{per_unit: 0.6, items: {placeable/deco/giantlands/deco_trophy_giantlands_foxspirit_radiantfish: [1, 1]}}]
 giantlandstrophy_giantradiantadmiral: [{per_unit: 0.6, items: {placeable/deco/giantlands/deco_trophy_giantlands_giant_radiant_admiral: [1, 1]}}]
 giantlandstrophy_golemradiant: [{per_unit: 0.6, items: {placeable/deco/giantlands/deco_trophy_giantlands_golem_radiant: [1, 1]}}]
 giantlandstrophy_hellbugashen: [{per_unit: 0.6, items: {placeable/deco/giantlands/deco_trophy_giantlands_hellbug_ashen: [1, 1]}}]
@@ -662,7 +666,6 @@ trophyGeodePentapodShadowcaster: [{per_unit: 0.6, items: {placeable/deco/trophy_
 trophyGeodeMorayShadowmage: [{per_unit: 0.6, items: {placeable/deco/trophy_geode_moray_shadowmage: [1, 1]}}]
 trophyGeodeFoxspiritShadowfish: [{per_unit: 0.6, items: {placeable/deco/trophy_geode_foxspirit_shadowfish: [1, 1]}}]
 trophyGeodeClamShadow: [{per_unit: 0.6, items: {placeable/deco/trophy_geode_clam_shadow: [1, 1]}}]
-giantlandstrophy_foxspiritradiantfish: [{per_unit: 0.6, items: {placeable/deco/giantlands/deco_trophy_giantlands_foxspirit_radiantfish: [1, 1]}}]
 biped_tail_depths_air_boss_trophy: [{per_unit: 0.6, items: {placeable/deco/depths/deco_trophy_biped_tail_depths_air_boss: [1, 1]}}]
 clam_depths_fire_boss_trophy: [{per_unit: 0.6, items: {placeable/deco/depths/deco_trophy_clam_depths_fire_boss: [1, 1]}}]
 crab_depths_water_boss_trophy: [{per_unit: 0.6, items: {placeable/deco/depths/deco_trophy_crab_depths_water_boss: [1, 1]}}]
