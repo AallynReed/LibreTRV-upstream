@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-use libretrv_content::tables::{AbilityUses, HealingParameters, ItemCharges, Refiller};
+use libretrv_content::tables::{
+    AbilityUses, EffectDetail, HealingParameters, ItemCharges, Prefabs, Refiller,
+};
 use tracing::{info, trace};
 
 use crate::abilities::Worn;
@@ -46,24 +48,25 @@ pub fn shown(pool: f32, capacity: i64) -> i64 {
     (pool.trunc() as i64).clamp(0, capacity.max(0))
 }
 
-/// Sets each self-cast `rows` names to its row's cooldown, `data/tuning.yaml`'s
-/// `flask.use_cooldowns`, logging the trial and the file's value once.
-pub fn use_cooldowns(
-    abilities: &mut AbilityUses,
-    rows: &BTreeMap<String, f64>,
+/// Has each 0x234 `rows` names, by which a vial drinks by itself, wait its row's seconds after
+/// each drink, `data/tuning.yaml`'s `flask.auto_cooldowns`. The wait is the effect's own, so a
+/// drink by Q neither starts it nor waits for it.
+pub fn auto_cooldowns(
+    prefabs: &mut Prefabs,
+    rows: &BTreeMap<String, f32>,
 ) -> Result<(), WorldError> {
     for (path, &seconds) in rows {
-        let Some(official) = abilities.set_cooldown(path, seconds) else {
+        let drinks = prefabs.get_mut(path).filter(|found| {
+            let detail = found.effect.as_ref().map(|effect| &effect.detail);
+            matches!(detail, Some(EffectDetail::UseSlot { .. }))
+        });
+        let Some(effect) = drinks else {
             return Err(WorldError::InvalidContent(format!(
-                "data/tuning.yaml's flask.use_cooldowns names {path}, which is no self-cast"
+                "data/tuning.yaml's flask.auto_cooldowns names {path}, which uses no slot"
             )));
         };
-        info!(
-            vial = %path,
-            trial_s = seconds,
-            official_s = official,
-            "a flask's use cooldown from data/tuning.yaml, a trial"
-        );
+        let official = std::mem::replace(&mut effect.apply_cooldown, seconds);
+        info!(effect = %path, seconds, official, "a vial's automatic drinks wait");
     }
     Ok(())
 }

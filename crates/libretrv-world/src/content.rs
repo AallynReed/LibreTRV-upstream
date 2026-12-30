@@ -693,7 +693,7 @@ impl WorldContent {
         let (mut abilities, mut prefabs) = AbilityUses::load(install, &catalog, roots)?;
         forms.apply(&mut abilities, &mut prefabs);
         forms.hide_banners(install, &mut prefabs);
-        crate::flask::use_cooldowns(&mut abilities, &data.tuning().flask.use_cooldowns)?;
+        crate::flask::auto_cooldowns(&mut prefabs, &data.tuning().flask.auto_cooldowns)?;
         // What a wear leaves off of a flask the engine runs by its use alone
         // (`Instance::put_on_worn`).
         let partly = |item: &&AbilityUse| {
