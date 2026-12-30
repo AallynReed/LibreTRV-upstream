@@ -52,6 +52,7 @@ impl WorldHost {
             ChestRole::DelveTier => "delve_tier",
             ChestRole::MatchWon => "match_won",
             ChestRole::MatchLost => "match_lost",
+            ChestRole::FiveStar => "five_star",
         };
         let world = (self.registry.world_of(session)).and_then(|world| self.label_of(world));
         if let Some(tally) = self.tally.as_mut() {

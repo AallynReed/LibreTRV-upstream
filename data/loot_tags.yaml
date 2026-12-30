@@ -146,7 +146,7 @@ geodeWorldboss:
   - {one: true, items: {equipment/geode/banner/worldbosstorch_01_daily: [1, 1],
      equipment/geode/banner/worldbosstorch_02_daily: [1, 1], equipment/geode/banner/worldbosstorch_03_daily: [1, 1]}}
 # The Surfaced Depths Cache of Long Shade's Depths dungeons (item/key/rune_vault_key_01_loot and the sparkling _02_loot):
-# 15 and 13 shares. No dungeon of ours holds the chest yet.
+# 15 and 13 shares.
 runecrafting_5star_cache:
   - {items: {item/crafting/deep_core: [1, 1]}}
   - {items: {item/crafting/runekeyfragment: [1, 2]}, odds: [12, 3]}
@@ -354,6 +354,10 @@ gl_5star_key:
   # What their names say of the Sunderer and its saucers. A guess: none in the 136.
   - {per_unit: 1, one: true, items: {item/mount/ufo_sunderer: [1, 1], item/mount/rocket_saucer_notrade: [1, 1],
      item/pet/griffon_sunderer: [1, 1], item/pet/punchbot_tsaucer_notrade: [1, 1]}}
+# The bosses' trophies of Uber 12's five-star dungeons: one seen, the clam's, in some 58 deaths. The rate is a guess.
+biped_tail_depths_air_boss_trophy: [{chance: 1.4, items: {placeable/deco/depths/deco_trophy_biped_tail_depths_air_boss: [1, 1]}}]
+clam_depths_fire_boss_trophy: [{chance: 1.4, items: {placeable/deco/depths/deco_trophy_clam_depths_fire_boss: [1, 1]}}]
+crab_depths_water_boss_trophy: [{chance: 1.4, items: {placeable/deco/depths/deco_trophy_crab_depths_water_boss: [1, 1]}}]
 # The Forbidden Spires' dragon ogres and jade creatures (wiki: rare); the rate is a guess.
 phoenixfeather: [{chance: 2, items: {item/phoenixfeather: [1, 1]}}]
 dragonscaleblue: [{chance: 2, items: {item/dragonscale_blue: [1, 1]}}]

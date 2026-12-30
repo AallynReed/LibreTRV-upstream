@@ -43,8 +43,8 @@ pub enum Prop {
     QuestChest,
     /// A Shadow Tower room's Cursed Skulls ([`crate::skulls`]).
     Skulls,
-    /// A five-star dungeon's, of its land (data/five_star.yaml; [`crate::five_star`]).
-    FiveStar(Biome, crate::five_star::Part),
+    /// A five-star dungeon's, of its kind (data/five_star.yaml; [`crate::five_star`]).
+    FiveStar(crate::five_star::Kind, crate::five_star::Part),
     /// A Sky Realm lair's Dark Heart, its prism quest's trigger ([`crate::dark_hearts`]).
     DarkHeart,
     /// A Radiant prism placed by its Dark Heart, which any hit breaks ([`crate::dark_hearts`]).
@@ -192,6 +192,9 @@ pub enum ChestRole {
     /// A PvP match's end for a player who did something in it, won and lost: no chest either.
     MatchWon,
     MatchLost,
+    /// The end of a five-star dungeon's run ([`crate::five_star`]), whose quests left their own:
+    /// a quest's rewards.
+    FiveStar,
 }
 
 /// Where a dungeon starts, a Shadow Tower room's exit and the admin's start: its outside spot

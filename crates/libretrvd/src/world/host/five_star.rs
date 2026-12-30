@@ -1,11 +1,11 @@
 //! What a five-star dungeon's run pays its players at its end (data/rewards.yaml `five_star`), to
-//! the Claims window: its land's completion claim, and the claim of each boss's wave beaten, once
+//! the Claims window: its kind's completion claim, and the claim of each boss's wave beaten, once
 //! a week. The claims are in `prefabs/claim/dungeon`.
 
 use libretrv_store::Store;
 use libretrv_world::SessionId;
+use libretrv_world::five_star::Kind;
 use libretrv_world::tower::week_end;
-use libretrv_world::worlds::Biome;
 use serde::{Deserialize, Serialize};
 use tracing::debug;
 
@@ -43,19 +43,19 @@ impl BossesPaid {
 }
 
 impl WorldHost {
-    /// Pays `session`'s player the end of a five-star run of the land `land` at zone level `level`,
+    /// Pays `session`'s player the end of a five-star run of the kind `kind` at zone level `level`,
     /// with the claims of the boss's waves `bosses` that it was not paid this week.
     pub(super) fn pay_five_star(
         &mut self,
         store: &mut Store,
         session: SessionId,
-        (land, level): (Biome, u8),
+        (kind, level): (Kind, u8),
         bosses: &[u32],
     ) {
         let Some(account) = self.members.get(&session).map(|member| member.account) else {
             return;
         };
-        let Some(row) = RewardsData::builtin().five_star.get(&land) else {
+        let Some(row) = RewardsData::builtin().five_star.get(kind) else {
             return;
         };
         let mut paid: BossesPaid = self.stored_extra(store, account, PAID_KEY);
@@ -74,13 +74,13 @@ mod tests {
     use libretrv_content::Install;
     use libretrv_content::tables::Claims;
 
-    use super::{Biome, BossesPaid};
+    use super::BossesPaid;
     use crate::world::content::RewardsData;
 
     /// A run's end pays its completion's claim each time, and each boss's once a week.
     #[test]
     fn bosses_pay_once_a_week() {
-        let row = &RewardsData::builtin().five_star[&Biome::Giantlands];
+        let row = &RewardsData::builtin().five_star["uplands"];
         let (mut paid, now) = (BossesPaid::default(), 1_798_000_000_000);
         let key = |n: u32| format!("giantlands_5star_p{n:02}");
         let cleared = || row.cleared.clone();
@@ -98,7 +98,7 @@ mod tests {
     /// alone; with the install `TRV_INSTALL` names, each is one of its claims.
     #[test]
     fn uplands_pay_completion_and_waves() {
-        let row = &RewardsData::builtin().five_star[&Biome::Giantlands];
+        let row = &RewardsData::builtin().five_star["uplands"];
         assert_eq!(row.claim(2, 13), Some("giantlands_5star_p01"));
         assert_eq!(row.claim(4, 13), None);
         assert_eq!(row.claim(71, 13), Some("giantlands_5star_p20"));

@@ -1199,7 +1199,7 @@ impl WorldHost {
                     self.raise_feed(session, Feed::DelveDepth, depth.into(), takes);
                 }
                 Act::FiveStarCleared {
-                    land,
+                    kind,
                     level,
                     in_time,
                     bosses,
@@ -1208,7 +1208,7 @@ impl WorldHost {
                     if in_time {
                         self.feed(session, Feed::FiveStarInTime, 1, |_| true);
                     }
-                    self.pay_five_star(store, session, (land, level), &bosses);
+                    self.pay_five_star(store, session, (kind, level), &bosses);
                 }
                 Act::FiveStarWave { wave } => {
                     self.feed(session, Feed::FiveStarWave, 1, |_| true);

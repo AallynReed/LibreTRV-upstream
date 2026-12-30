@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use libretrv_world::dungeon_runs::ChestRole;
-use libretrv_world::worlds::Biome;
 use serde::Deserialize;
 
 const REWARDS_YAML: &str = include_str!("../../../../../data/rewards.yaml");
@@ -25,11 +24,11 @@ pub struct RewardsData {
     pub codes: CodesRow,
     /// What Paragon levels pay besides their claims.
     pub paragon: ParagonRow,
-    /// What a five-star dungeon's run pays, by the biome it stands in.
-    pub five_star: BTreeMap<Biome, FiveStarRow>,
+    /// What a five-star dungeon's run pays, by its kind (data/five_star.yaml `kinds`).
+    pub five_star: BTreeMap<String, FiveStarRow>,
 }
 
-/// The claims a five-star dungeon's run pays its players in one biome (`crate::world::host`'s
+/// The claims a five-star dungeon's run of one kind pays its players (`crate::world::host`'s
 /// `five_star`).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
