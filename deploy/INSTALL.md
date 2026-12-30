@@ -3,7 +3,7 @@
 You need a Linux machine with git and a recent Rust ([rustup.rs](https://rustup.rs); distribution packages are often too old), your own game install, and the dungeon archive: the GitHub repository `trove-dungeon-archive`, cloned or as its zip. Then:
 
 ```sh
-git clone https://github.com/RickSteadX/LibreTRV.git LibreTRV && cd LibreTRV
+git clone https://github.com/LibreTRV/LibreTRV.git LibreTRV && cd LibreTRV
 ./libretrv import <game install> <dungeon archive>
 ./libretrv run
 ```
@@ -48,7 +48,7 @@ Then send each friend `server/libretrv-kit.zip` and an invite of their own. Play
 
 ## The launcher and the client
 
-Players with the [launcher](https://github.com/RickSteadX/LibreTRV-Launcher) can start OpenTRV instead of the original game. Your server gives it to them. The launcher needs a domain with HTTPS (`--public` or `proxy` with a domain, not a bare IP address).
+Players with the [launcher](https://github.com/LibreTRV/LibreTRV-Launcher) can start OpenTRV instead of the original game. Your server gives it to them. The launcher needs a domain with HTTPS (`--public` or `proxy` with a domain, not a bare IP address).
 
 ```sh
 ./libretrv client
