@@ -946,6 +946,13 @@ impl ServerBuilder {
         self.adventure2_served(libretrv_world::worlds::adventure2::SKYLANDS, on)
     }
 
+    /// `world.topside`: the atlas's Geode Topside items and its placed portals lead into Geode
+    /// Topside (`crate::travel`); off by default.
+    #[must_use]
+    pub fn topside(self, on: bool) -> Self {
+        self.adventure2_served(libretrv_world::worlds::adventure2::TOPSIDE, on)
+    }
+
     /// `world.battle_block`: Battle Block takes lethal hits and its Battery sells; off by default.
     #[must_use]
     pub fn battle_block(mut self, on: bool) -> Self {
@@ -2290,7 +2297,7 @@ pub(crate) struct Shared {
     /// How long a hub or an adventure world lives (`world.lifetime`; [`crate::travel`]).
     pub(crate) world_lifetime: Option<Duration>,
     /// The adventure2 worlds whose atlas items and placed portals lead in (`world.everdark`,
-    /// `world.drowned`, `world.skylands`; [`crate::travel`]).
+    /// `world.drowned`, `world.skylands`, `world.topside`; [`crate::travel`]).
     pub(crate) adventure2: Vec<libretrv_world::worlds::WorldKey>,
     /// How long an adventure world, the Sky Realm or the lobby may stay empty before it stops
     /// (`world.idle_stop`; [`crate::travel::end_idle_worlds`]).

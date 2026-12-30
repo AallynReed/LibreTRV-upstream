@@ -42,6 +42,7 @@ mod shadow;
 mod spires;
 mod tundra;
 mod undead;
+mod vug;
 
 pub(crate) use data::ShapeRow;
 pub(crate) use legacy::Legacy;
@@ -81,10 +82,12 @@ pub(crate) enum Family {
     Shadow,
     /// The Drowned World's, whose rows are data/adventure2/drowned.yaml's `ground`.
     Flood,
+    /// Geode Topside's, whose rows are data/adventure2/topside.yaml's `ground`.
+    Vug,
 }
 
 impl Family {
-    pub(crate) const ALL: [Self; 15] = [
+    pub(crate) const ALL: [Self; 16] = [
         Self::Giantlands,
         Self::Highlands,
         Self::Peaceful,
@@ -100,6 +103,7 @@ impl Family {
         Self::Neon,
         Self::Shadow,
         Self::Flood,
+        Self::Vug,
     ];
 
     /// Its data file's and module's name.
@@ -120,6 +124,7 @@ impl Family {
             Self::Neon => "neon",
             Self::Shadow => "shadow",
             Self::Flood => "flood",
+            Self::Vug => "vug",
         }
     }
 
@@ -150,6 +155,12 @@ impl Family {
             | Biome::FloodIsles
             | Biome::FloodDragonlair
             | Biome::FloodRegret => Self::Flood,
+            Biome::VugCliff
+            | Biome::VugStart
+            | Biome::VugCerise
+            | Biome::VugWeathered
+            | Biome::VugHollow
+            | Biome::VugWorldBoss => Self::Vug,
             Biome::Sea
             | Biome::Radiant
             | Biome::RadiantIslands
@@ -182,6 +193,7 @@ impl Family {
             Self::Neon => neon::build(build),
             Self::Shadow => shadow::build(build),
             Self::Flood => flood::build(build),
+            Self::Vug => vug::build(build),
         }
     }
 }
@@ -1168,6 +1180,12 @@ pub(crate) trait Shape: Send + Sync + fmt::Debug {
     /// column's floor ([`Layers::clip_bands`]).
     fn min_roof(&self) -> i32 {
         2
+    }
+
+    /// Whether its voids run on under a dungeon's pieces, which then hang over them; else the
+    /// ground under a dungeon is solid.
+    fn undermined(&self) -> bool {
+        false
     }
 
     /// Its family module's `VERSION`, in the ground's profile id: a change of its code bumps it.

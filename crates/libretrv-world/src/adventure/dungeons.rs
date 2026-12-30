@@ -261,11 +261,14 @@ impl DungeonPlan {
                 fnv(&mut digest, &height.to_le_bytes());
             }
             for outpost in &row.outposts {
-                fnv(&mut digest, outpost.kit.as_bytes());
+                fnv(&mut digest, outpost.name().as_bytes());
                 fnv(&mut digest, &[u8::from(outpost.upper)]);
                 fnv(&mut digest, &outpost.per_hex.to_le_bytes());
                 for list in &outpost.lists {
                     fnv(&mut digest, list.as_bytes());
+                }
+                if let Some(levels) = outpost.levels {
+                    fnv(&mut digest, &levels);
                 }
             }
         }
@@ -661,8 +664,8 @@ impl AdventureGround {
         for (n, outpost) in outposts.iter().enumerate() {
             let kit = plan
                 .kits
-                .named(&outpost.kit)
-                .filter(|_| outpost.stands_in(list));
+                .named(&outpost.name())
+                .filter(|_| outpost.stands_in(list, self.world.tier));
             let Some(kit) = kit else {
                 continue;
             };
@@ -901,7 +904,16 @@ impl AdventureGround {
         if !ranked || !holds || unit(draw(1)) >= row.large {
             return None;
         }
-        self.at_site(hex, plan.drawn(biome, KitClass::Large), draw)
+        // One an `outposts` row names stands at the row's levels alone (the leviathans' arenas).
+        let at_level = |kit: &&Arc<Kit>| {
+            let row = row.outposts.iter().find(|row| row.name() == kit.name);
+            row.is_none_or(|row| row.stands_in(zone.dungeon_list, self.world.tier))
+        };
+        let kits: Vec<Arc<Kit>> = (plan.drawn(biome, KitClass::Large).iter())
+            .filter(at_level)
+            .cloned()
+            .collect();
+        self.at_site(hex, &kits, draw)
     }
 
     /// Returns the lowest corner of the world-aligned square of [`LARGE_SQUARE`] blocks that

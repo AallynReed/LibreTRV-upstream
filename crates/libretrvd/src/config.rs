@@ -669,6 +669,11 @@ pub struct WorldConfig {
     /// refused. Its Larges come from `dungeons`, its lairs and start pads from `dungeon_archive`.
     #[serde(default = "default_on")]
     pub skylands: bool,
+    /// Whether the atlas's Geode Topside items (levels 11 to 15) and the geode hub's portal lead
+    /// into Geode Topside (data/adventure2/topside.yaml): off, the default, their joins are
+    /// refused. Its lairs, dungeons and landing pads come from `dungeon_archive`.
+    #[serde(default)]
+    pub topside: bool,
     /// Whether Battle Block takes lethal hits and its Battery sells ([`libretrv_world::battle_block`]);
     /// off by default.
     #[serde(default)]
@@ -2438,6 +2443,7 @@ world:
             config.world.everdark && config.world.drowned && config.world.skylands,
             "the gem worlds served"
         );
+        assert!(!config.world.topside, "Geode Topside only where asked for");
     }
 
     #[test]

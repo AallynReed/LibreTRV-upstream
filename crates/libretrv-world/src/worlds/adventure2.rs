@@ -23,6 +23,9 @@ pub(crate) const DROWNED_YAML: &str = include_str!("../../../../data/adventure2/
 /// data/adventure2/skylands.yaml.
 pub(crate) const SKYLANDS_YAML: &str = include_str!("../../../../data/adventure2/skylands.yaml");
 
+/// data/adventure2/topside.yaml.
+pub(crate) const TOPSIDE_YAML: &str = include_str!("../../../../data/adventure2/topside.yaml");
+
 /// The Shores of the Everdark's key.
 pub const EVERDARK: &str = "everdark";
 
@@ -32,12 +35,16 @@ pub const DROWNED: &str = "drowned";
 /// The Cursed Skylands' key.
 pub const SKYLANDS: &str = "skylands";
 
+/// Geode Topside's key.
+pub const TOPSIDE: &str = "topside";
+
 /// The built-in files: each its key, its text and the biomes its zones may name (no prime
 /// biome's row reaches an adventure2 zone through its name).
-const FILES: [(&str, &str, &[Biome]); 3] = [
+const FILES: [(&str, &str, &[Biome]); 4] = [
     (EVERDARK, EVERDARK_YAML, &Biome::EVERDARK),
     (DROWNED, DROWNED_YAML, &Biome::DROWNED),
     (SKYLANDS, SKYLANDS_YAML, &Biome::SKYLANDS),
+    (TOPSIDE, TOPSIDE_YAML, &Biome::TOPSIDE),
 ];
 
 /// The built-in files, read and checked, in [`FILES`]' order.
@@ -505,6 +512,8 @@ struct File {
     #[serde(default)]
     colosseum: Option<Colosseum>,
     #[serde(default)]
+    tiers: Vec<crate::data::MobTier>,
+    #[serde(default)]
     xp: FileXp,
     #[serde(default)]
     tint: Option<crate::worldgen::FamilyTable>,
@@ -661,6 +670,9 @@ pub struct Adventure2 {
     pub void: serde_norway::Value,
     /// The Shadow Colosseum's quest and vault, where the world has it (the Everdark's).
     pub colosseum: Option<Colosseum>,
+    /// Its creatures' strength at the levels its own rows give (`tiers`, as
+    /// data/mob_tiers.yaml's `levels`), Geode Topside's; the table's elsewhere.
+    pub tiers: Vec<crate::data::MobTier>,
     /// What a lair clear pays in kills of the zone's `xp.kill` (`xp.lair_per_kill`), in place of
     /// tuning.yaml's `xp.lair` row, where the file gives it. Captured: the Skylands' 3,276 at L8
     /// is 34.85 kills, and the DW's 2,520 at L12 is 20. No one row holds both.
@@ -719,7 +731,7 @@ impl Adventure2 {
                 ZoneRole::Start => placement == Placement::Fixed,
                 ZoneRole::Edge => placement == Placement::Ring,
                 ZoneRole::Biome => {
-                    placement == Placement::Weighted
+                    matches!(placement, Placement::Weighted | Placement::Ring)
                         || placement == Placement::Scattered && count >= 1
                 }
             };
@@ -782,6 +794,16 @@ impl Adventure2 {
         if per_kill.is_some_and(|kills| !(kills.is_finite() && kills > 0.0)) {
             return Err(refuse("xp.lair_per_kill not above 0".to_owned()));
         }
+        let sound = |row: &crate::data::MobTier| {
+            let above = [row.health, row.outgoing.into(), row.physical.into()];
+            levels.iter().any(|level| level.get() == row.level)
+                && above.iter().all(|value| value.is_finite() && *value > 0.0)
+                && row.stability >= 0.0
+                && row.dark >= 0.0
+        };
+        if !file.tiers.iter().all(sound) {
+            return Err(refuse("tiers: a level or a number out of range".to_owned()));
+        }
         if let Some(tint) = &file.tint {
             tint.check().map_err(refuse)?;
         }
@@ -810,6 +832,7 @@ impl Adventure2 {
             layers: file.layers,
             void: file.void,
             colosseum: file.colosseum,
+            tiers: file.tiers,
             lair_per_kill: per_kill,
             tint: file.tint,
             end_mark: file.end_mark.map(|mark| mark.at),
