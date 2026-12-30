@@ -19,6 +19,7 @@ use crate::columns::{
 };
 use crate::data::KitData;
 use crate::error::WorldError;
+use crate::five_star::FiveStarData;
 use crate::geom::BlockPos;
 use crate::objects::ObjectSpec;
 use crate::tower::TowerData;
@@ -562,9 +563,10 @@ pub enum KitClass {
     /// A shrine of no known use, never drawn.
     #[serde(rename = "none")]
     Unused,
-    /// A five-star dungeon (the exe's `Dungeon_Master`): a kit holding [`MASTER_QUEST`], never
-    /// drawn ([`OutOfDraw::FiveStar`]). Only its world map record takes this class
-    /// ([`PlacedDungeon::five_star`]); its draw keeps its kind's, so that [`Kits::digest`] holds.
+    /// A five-star dungeon (the exe's `Dungeon_Master`): a kit of data/five_star.yaml that holds
+    /// [`MASTER_QUEST`], drawn for its land's five-star sites alone ([`crate::five_star`]). Another
+    /// kit with that tag keeps its kind's class and is out of the draw ([`OutOfDraw::FiveStar`]);
+    /// only its world map record takes this one ([`PlacedDungeon::five_star`]).
     #[serde(rename = "five_star")]
     FiveStar,
     /// A trader ship on the sea (the Drowned World's `lair_isletreasure_vendor`): placed by its
@@ -597,7 +599,8 @@ pub enum OutOfDraw {
     /// An archive kit with a piece that did not load: the client refuses such a kit
     /// (`FUN_140529490`, "One or more pieces failed to load").
     PieceMissing,
-    /// A five-star kit, holding [`MASTER_QUEST`]: trvd has no five-star mode.
+    /// A five-star kit, holding [`MASTER_QUEST`], that no land's run is known for
+    /// (data/five_star.yaml).
     FiveStar,
     /// data/kits.yaml leaves it out.
     Owner,
@@ -649,6 +652,12 @@ impl KitDraw {
         let biomes = KitData::builtin().event_biomes(&kit.name, biomes);
         let tags = || kit.pieces.iter().flat_map(|piece| &piece.shape.tags);
         let boss = |tag: &Joint| matches!(Spot::of(tag.number), Some(Spot::Quest | Spot::Boss));
+        let master = tags().any(|tag| tag.number == MASTER_QUEST);
+        let class = if master && FiveStarData::builtin().holds(&kit.name) {
+            KitClass::FiveStar
+        } else {
+            class
+        };
         let out = if TowerData::builtin().places(&kit.name) {
             Some(OutOfDraw::Tower)
         } else if biomes.is_empty()
@@ -660,7 +669,7 @@ impl KitDraw {
             Some(OutOfDraw::NoBoss)
         } else if archive && !kit.skipped.is_empty() {
             Some(OutOfDraw::PieceMissing)
-        } else if tags().any(|tag| tag.number == MASTER_QUEST) {
+        } else if master && class != KitClass::FiveStar {
             Some(OutOfDraw::FiveStar)
         } else if !may_assemble(kit) {
             Some(OutOfDraw::NoLayout)
@@ -1364,8 +1373,7 @@ impl PlacedDungeon {
     }
 
     /// Whether its kit is a five-star dungeon's: a piece holds the master quest's tag
-    /// [`MASTER_QUEST`] (the exe's tag names). The draw never picks one
-    /// ([`OutOfDraw::FiveStar`]); an admin places one by name (`trvctl world dungeon place`).
+    /// [`MASTER_QUEST`] (the exe's tag names).
     #[must_use]
     pub fn five_star(&self) -> bool {
         let mut tags = self.kit.pieces.iter().flat_map(|piece| &piece.shape.tags);
@@ -1475,6 +1483,21 @@ impl PlacedDungeon {
         });
         let mut bosses = tags.filter(|(tag, _)| Spot::of(tag.number) == Some(Spot::Boss));
         let (tag, placed) = bosses.next()?;
+        let turns = (tag.turns + placed.turns) & 3;
+        let yaw = f32::from(turns) * std::f32::consts::FRAC_PI_2;
+        Some((self.world(placed.at(tag.pos)), yaw))
+    }
+
+    /// Its first master quest spot ([`MASTER_QUEST`]) in the world, in placing order, and the yaw it
+    /// faces: where a five-star dungeon's console stands ([`crate::five_star`]).
+    #[must_use]
+    pub fn master_spot(&self) -> Option<([i32; 3], f32)> {
+        let tags = self.layout.placed.iter().flat_map(|placed| {
+            let tags = self.kit.pieces[placed.piece].shape.tags.iter();
+            tags.map(move |tag| (tag, placed))
+        });
+        let mut masters = tags.filter(|(tag, _)| tag.number == MASTER_QUEST);
+        let (tag, placed) = masters.next()?;
         let turns = (tag.turns + placed.turns) & 3;
         let yaw = f32::from(turns) * std::f32::consts::FRAC_PI_2;
         Some((self.world(placed.at(tag.pos)), yaw))

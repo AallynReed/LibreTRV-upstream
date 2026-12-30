@@ -137,17 +137,20 @@ impl VaultKit {
     }
 }
 
-/// The items a vault's lock takes at any difficulty: its prefab's key, the tower data's and the
-/// Everdark Vault's ([`Instance::lock_invasion_vault`]). trvd's world host takes an interaction
-/// naming one of these for a key's use, and no other.
+/// The items a vault's lock takes at any difficulty: its prefab's key, the tower data's, the
+/// Everdark Vault's ([`Instance::lock_invasion_vault`]) and the five-star dungeons'
+/// ([`Instance::lock_five_star_vault`]). trvd's world host takes an interaction naming one of these
+/// for a key's use, and no other.
 pub(crate) fn keys(content: &WorldContent) -> Vec<String> {
     let vault = content.prefabs.get(content.data.prop_prefab(Prop::Vault));
     let own = vault
         .into_iter()
         .flat_map(|vault| vault.keys.iter().cloned());
+    let five_stars = crate::five_star::FiveStarData::builtin().lands.values();
     let everdark = crate::worlds::adventure2::colosseum().into_iter();
     own.chain(TowerData::builtin().keys.iter().cloned())
         .chain(everdark.flat_map(|colosseum| colosseum.lock.iter().map(|key| key.key.clone())))
+        .chain(five_stars.map(|row| row.vault.key.clone()))
         .collect()
 }
 
@@ -301,6 +304,50 @@ impl Instance {
         let lock = Lock {
             keys: colosseum.lock.iter().map(|key| key.key.clone()).collect(),
             loots: colosseum.lock.iter().map(|key| key.loot.clone()).collect(),
+            sign: sign.unwrap_or_default(),
+            reserved: members.iter().map(|&(_, member)| member).collect(),
+            ..Lock::default()
+        };
+        let rule = &TowerData::builtin().vault;
+        let kit = VaultKit {
+            lock,
+            floor: 0,
+            difficulty: Difficulty::Normal,
+            souls: Vec::new(),
+            souls_per_week: 0,
+            reach: rule.reach,
+            answer: Duration::from_millis(rule.answer_ms),
+        };
+        let held = Vault {
+            kit,
+            members,
+            openings: Vec::new(),
+            delve: false,
+            rank: 0,
+        };
+        self.runs.vaults.insert(vault, held);
+    }
+
+    /// Locks the chest `vault`, just left by a five-star dungeon's boss ([`crate::five_star`]), for
+    /// the players of `present`: the key of its `row` opens it to its loot item. Its sign is its
+    /// prefab's, and its reach and answer are the tower vault's, as it's the same lock.
+    pub(crate) fn lock_five_star_vault(
+        &mut self,
+        vault: EntityId,
+        row: &crate::five_star::VaultRow,
+        present: &[SessionId],
+    ) {
+        let prefab = self.content().prefabs.get(&row.chest);
+        let sign = prefab.and_then(|prefab| prefab.sign.as_deref());
+        let first = |keys: &Vec<String>| keys.first().cloned().unwrap_or_default();
+        let sign = sign.map(|(title, text)| [first(title), first(text)]);
+        let members: Vec<(AccountId, EntityId)> = (present.iter())
+            .filter_map(|session| self.sim.players.get(session))
+            .map(|player| (player.account, player.entity))
+            .collect();
+        let lock = Lock {
+            keys: vec![row.key.clone()],
+            loot: row.loot.clone(),
             sign: sign.unwrap_or_default(),
             reserved: members.iter().map(|&(_, member)| member).collect(),
             ..Lock::default()

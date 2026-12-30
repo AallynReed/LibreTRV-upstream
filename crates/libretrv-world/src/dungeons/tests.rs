@@ -524,6 +524,40 @@ fn five_star_kit_never_drawn() {
     }
 }
 
+/// The Uplands' two five-star kits, whose runs data/five_star.yaml knows, are drawn for their land's
+/// five-star sites alone: in no draw of a large dungeon.
+#[test]
+fn uplands_five_stars_drawn_apart() {
+    let names = [
+        "fivestar_spacecraft",
+        "fivestar_miningdrones/dungeon_miningdrones",
+    ];
+    let mut source = MemoryPieces::new();
+    let kits = names.map(|name| {
+        let (boss, master) = (joint(4, 0, [1, 1, 0]), joint(MASTER_QUEST, 0, [2, 1, 0]));
+        let tags = vec![boss, master];
+        let shape = piece(name, joint(0, 0, [0, 0, 0]), 2, vec![], tags, &mut source);
+        Kit {
+            name: name.into(),
+            folder: format!("giantlands/{}", name.split('/').next().unwrap()),
+            ..kit(KitKind::Dungeon, vec![(shape, 1, 1.0)])
+        }
+    });
+    let kits = Kits::new(kits.into(), Arc::new(source), &[]);
+    let drawn = |class| {
+        let kits = kits.in_draw(Biome::Giantlands, class);
+        kits.map(|kit| kit.name.as_str()).collect::<Vec<_>>()
+    };
+    assert_eq!(drawn(KitClass::FiveStar), [names[1], names[0]]);
+    assert!(drawn(KitClass::Large).is_empty());
+    let (kit, _) = kits.draws().next().unwrap();
+    let layout = assemble(kit, 7).expect("a layout");
+    let placed = PlacedDungeon::new(Arc::clone(kit), layout, [0, 70, 0]);
+    // Twice as far out as the boss's, whichever way the kit is turned.
+    let [x, _, z] = placed.boss_spot().unwrap().0;
+    assert_eq!(placed.master_spot().unwrap().0, [2 * x, 71, 2 * z]);
+}
+
 /// A world.dungeons kit stands in its official land by its exact name (data/kits.yaml
 /// `kit_biomes`), whatever words its name holds. The Forbidden Spires' Dragon Keep stands in the
 /// Spires, not the Dragonfire Peaks. The Arcanium Museum stands in the Desert Frontier, not Neon

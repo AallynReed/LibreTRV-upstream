@@ -16,6 +16,7 @@ use libretrv_world::ability_entities::{AbilityEntityView, BirthEffect, MinionVie
 use libretrv_world::allies::AllyView;
 use libretrv_world::battle_block::Blocked;
 use libretrv_world::delves::types::SpawnForm;
+use libretrv_world::five_star::FiveStarData;
 use libretrv_world::mobs::sheet::MobModifier;
 use libretrv_world::progress::Track;
 use libretrv_world::stats::Source;
@@ -988,7 +989,12 @@ impl WorldHost {
                 one(spawn, world)
             }
             WorldEvent::KillQuestShown(quest) => {
-                let trigger = data.prop_prefab(libretrv_world::dungeon_runs::Prop::Skulls);
+                use libretrv_world::dungeon_runs::Prop;
+                use libretrv_world::five_star::Part;
+                let skulls = quest
+                    .five_star
+                    .map_or(Prop::Skulls, |part| Prop::FiveStar(part.land, Part::Skull));
+                let trigger = data.prop_prefab(skulls);
                 let own = quest.chest_prefab.as_deref();
                 let chest = own.unwrap_or_else(|| data.prop_prefab(quest.chest));
                 one(protocol::kill_spawn(quest, chest, trigger), world)
@@ -998,6 +1004,31 @@ impl WorldHost {
                 frame.extend(self.quest_done_insert(to, quest.quest.0));
                 vec![(frame, world)]
             }
+            WorldEvent::KillQuestTurned(quest) => one(protocol::quest_turned(quest), world),
+            WorldEvent::MasterQuestShown(master) => {
+                let Some(row) = FiveStarData::builtin().land(master.land) else {
+                    return Vec::new();
+                };
+                let clock = self.five_star_clock(to, master);
+                one(protocol::master_spawn(master, row, clock), world)
+            }
+            WorldEvent::MasterQuestTurned(master) => {
+                let clock = self.five_star_clock(to, master);
+                one(protocol::master_turned(master, clock), world)
+            }
+            WorldEvent::MasterQuestListed(master) => {
+                let row = FiveStarData::builtin().land(master.land);
+                let service = self.service_holding(protocol::WORLD_QUESTS);
+                let listed = row.zip(service).map(|(row, service)| {
+                    let clock = self.five_star_clock(to, master);
+                    protocol::master_listed(service, master, row.wave_s as f64, clock)
+                });
+                listed.map(|listed| one(listed, world)).unwrap_or_default()
+            }
+            WorldEvent::MasterQuestChanged { master, change } => self
+                .five_star_changed(to, master, *change)
+                .map(|changed| one(changed, world))
+                .unwrap_or_default(),
             WorldEvent::HeartShown(quest) => {
                 let trigger = data.prop_prefab(libretrv_world::dungeon_runs::Prop::DarkHeart);
                 let prism = data.prop_prefab(libretrv_world::dungeon_runs::Prop::Prism);

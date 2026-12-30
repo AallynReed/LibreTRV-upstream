@@ -1086,6 +1086,8 @@ fn world_prefabs(
             let loot = colosseum.lock.iter().map(|key| key.loot.clone());
             loot.chain([colosseum.explosion.clone()])
         }))
+        // The five-star dungeons' (`crate::five_star`).
+        .chain(crate::five_star::FiveStarData::builtin().prefabs())
         .chain(crate::chests::COMMUNITY_CHESTS.map(str::to_owned))
         .chain(crate::chests::CLUB_CHESTS.map(str::to_owned))
         .chain(

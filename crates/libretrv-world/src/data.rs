@@ -2819,6 +2819,9 @@ impl Data {
             Prop::ShadowChest => &self.props.shadow_chest,
             Prop::QuestChest => &self.props.quest_chest,
             Prop::Skulls => &self.props.skulls,
+            Prop::FiveStar(land, part) => crate::five_star::FiveStarData::builtin()
+                .land(land)
+                .map_or("", |row| row.prefab(part)),
             Prop::DarkHeart => &self.props.dark_heart,
             Prop::Prism => &self.props.prism,
             Prop::Vault => &self.props.vault,

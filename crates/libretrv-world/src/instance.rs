@@ -3331,6 +3331,7 @@ impl Instance {
         let shown = shown.filter_map(|(id, _)| self.prop_shown(id));
         events.extend(shown.map(|event| Outgoing::new(session, event)));
         let quests = self.kills_in(|origin| due.contains(&origin)).into_iter();
+        let quests = quests.chain(self.five_stars_in(|origin| due.contains(&origin)));
         events.extend(quests.map(|event| Outgoing::new(session, event)));
         events
     }
@@ -3755,6 +3756,7 @@ impl Instance {
         let origins: Vec<[i32; 3]> = self.runs.runs.keys().copied().collect();
         for &origin in &origins {
             events.extend(self.tick_skulls(origin, now));
+            events.extend(self.tick_five_star(origin, now));
             events.extend(self.bear_adds(origin, now));
             events.extend(self.end_lesser_quests(origin, now));
             events.extend(self.open_gates(origin));
@@ -3766,13 +3768,16 @@ impl Instance {
                 Some(run) if run.room.is_none() => self.reach_of(ground.as_deref(), &run.dungeon),
                 _ => tuning.wake_reach,
             };
+            let five_star = self.five_star_runs(origin);
             let Some(run) = self.runs.runs.get_mut(&origin) else {
                 continue;
             };
-            // A running Dark Heart keeps its lair awake (crate::dark_hearts).
+            // A running Dark Heart keeps its lair awake (crate::dark_hearts), and a five-star run its
+            // dungeon until it is over (crate::five_star).
             let running = run.heart.as_ref();
             let running = running.is_some_and(|heart| heart.started.is_some() && !heart.ended);
             let watched = running
+                || five_star
                 || near.iter().any(|at| {
                     run.dungeon
                         .covers(at[0].floor() as i32, at[2].floor() as i32, reach)
@@ -3945,9 +3950,9 @@ impl Instance {
         shown
     }
 
-    /// Returns the dungeon portal `id` shown to the players who hold its map column, as a placed
-    /// object is ([`Instance::add_object`]).
-    fn portal_shown(&self, id: EntityId) -> Vec<Outgoing> {
+    /// Returns the dungeon portal `id`, or a five-star dungeon's prop, shown to the players who hold
+    /// its map column, as a placed object is ([`Instance::add_object`]).
+    pub(crate) fn portal_shown(&self, id: EntityId) -> Vec<Outgoing> {
         let Some(event) = self.prop_shown(id) else {
             return Vec::new();
         };
@@ -4045,9 +4050,18 @@ impl Instance {
         // A mob-less dungeon: no mob at its spots, its stations placed, and its Dark Heart on its
         // boss spot (crate::dark_hearts).
         let mut heart = None;
-        if room.is_none() && !self.crewed(ground, &dungeon) {
+        // A five-star dungeon's run brings its bosses, and its stations stand by its console
+        // (crate::five_star).
+        let five_star = self.five_star_row(&dungeon);
+        if five_star.is_some() {
+            (roster.boss, roster.elites) = (None, Vec::new());
+        }
+        let mobless = room.is_none() && !self.crewed(ground, &dungeon);
+        if mobless {
             heart = self.raise_heart(origin, &dungeon);
             (roster.boss, roster.elites, roster.enemies) = (None, Vec::new(), Vec::new());
+        }
+        if mobless || five_star.is_some() {
             match ground.map(|ground| ground.dungeon_objects(&dungeon)) {
                 Some(Ok(objects)) => self.runs.standing.extend(objects),
                 Some(Err(error)) => {
@@ -4319,6 +4333,7 @@ impl Instance {
                 quiet_since: None,
             },
         );
+        let five_star = five_star.map(|row| self.stand_five_star(origin, row, level, now));
         for prop in raised {
             shown.extend(self.shown_with_quest(prop));
         }
@@ -4336,6 +4351,7 @@ impl Instance {
         events.extend(anchored);
         events.extend(shown.iter().flat_map(|event| self.to_all(event)));
         events.extend(quests);
+        events.extend(five_star.into_iter().flatten());
         events.extend(self.clear_traps(&unborn));
         events
     }
@@ -4882,13 +4898,14 @@ impl Instance {
         }
         let totem = self.standing(id).map(|(_, totem)| totem.quest);
         let heart = || self.heart_quest(id);
+        let console = || self.console_quest(id);
         Some(WorldEvent::PropSpawned {
             entity: id,
             prop: prop.prop,
             position: place.at,
             yaw: place.yaw,
             health: ents.vitals.get(&id).map_or(0, Vitals::hits_left),
-            quest: totem.or_else(heart),
+            quest: totem.or_else(heart).or_else(console),
             lock: self.lock_of(id).map(Box::new),
         })
     }
@@ -5122,13 +5139,27 @@ impl Instance {
     /// ([`Instance::clear_if_won`]): an adventure dungeon's end shares its boss's death frame,
     /// after its kill's experience and loot.
     pub(crate) fn clear_fallen(&mut self, fallen: &[EntityId], now: Instant) -> Vec<Outgoing> {
+        let five_stars = self.five_star_fallen(fallen, now);
         let runs = self.runs.runs.iter();
         let won = runs.filter(|(_, run)| run.boss.is_some_and(|boss| fallen.contains(&boss)));
         let origins: Vec<[i32; 3]> = won.map(|(&origin, _)| origin).collect();
         let cleared = origins
             .into_iter()
             .map(|origin| self.clear_if_won(origin, now));
-        cleared.flatten().collect()
+        cleared.flatten().chain(five_stars).collect()
+    }
+
+    /// The five-star dungeon at `origin` counts as cleared: its run is over
+    /// ([`crate::five_star`]).
+    pub(crate) fn clear_five_star(&mut self, origin: [i32; 3]) {
+        self.runs.cleared.insert(origin);
+        let Some(run) = self.runs.runs.get(&origin) else {
+            return;
+        };
+        let cleared = (run.dungeon.kit.name.clone(), run.dungeon.class);
+        if self.dungeon_clears.len() < CLEARS_KEPT {
+            self.dungeon_clears.push(cleared);
+        }
     }
 
     /// Where what the boss `boss` leaves lies, once it died: `None` while it lives, and for one taken away by
@@ -5151,9 +5182,11 @@ impl Instance {
     fn unopened(&self, id: EntityId) -> bool {
         use crate::dungeon_runs::Prop;
         match self.sim.ents.prop.get(&id).map(|prop| prop.prop) {
-            Some(Prop::Vault | Prop::InvasionVault) => {
-                (self.runs.vaults.get(&id)).is_some_and(crate::locks::Vault::waits)
-            }
+            Some(
+                Prop::Vault
+                | Prop::InvasionVault
+                | Prop::FiveStar(_, crate::five_star::Part::Vault),
+            ) => (self.runs.vaults.get(&id)).is_some_and(crate::locks::Vault::waits),
             Some(prop) if prop.is_chest() => self.sim.takes_hits(id),
             _ => false,
         }
@@ -5222,6 +5255,7 @@ impl Instance {
         for totem in anchored {
             events.extend(self.stand_skull_cell(totem.at, None));
         }
+        events.extend(self.five_star_slept(origin));
         events
     }
 
@@ -5244,15 +5278,18 @@ impl Instance {
     /// portals in the columns it holds ([`Instance::portal_shown`]), every other.
     fn show_props(&self, session: SessionId) -> Vec<Outgoing> {
         let shown_to = |&(id, prop): &(EntityId, crate::dungeon_runs::RunProp)| {
-            !prop.prop.is_portal() || self.holds_prop(session, id)
+            let five_star = matches!(prop.prop, crate::dungeon_runs::Prop::FiveStar(..));
+            !(prop.prop.is_portal() || five_star) || self.holds_prop(session, id)
         };
+        let held =
+            |origin: [i32; 2]| self.has_column(session, BlockPos::new(origin[0], 0, origin[1]));
         let props = self.props_by_run().into_iter().filter(shown_to);
         let mut shown: Vec<Outgoing> = props
             .flat_map(|(id, _)| self.shown_with_quest(id))
             .chain(self.ended_quests_shown())
-            .chain(self.kills_in(|origin| {
-                self.has_column(session, BlockPos::new(origin[0], 0, origin[1]))
-            }))
+            .chain(self.kills_in(held))
+            .chain(self.five_stars_listed())
+            .chain(self.five_stars_in(held))
             .map(|event| Outgoing::new(session, event))
             .collect();
         // The entry's map lists the first rings alone; the dungeons found since, and the marks

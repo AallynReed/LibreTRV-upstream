@@ -66,6 +66,8 @@ pub struct Skulls {
     pub tags: Vec<String>,
     /// A gem kit's swarm, which it runs in place of waves ([`crate::kill_quests`]).
     pub swarm: Option<crate::world_quests::Swarm>,
+    /// Its mobs' Dark over their level's, a five-star wave's ([`crate::five_star`]).
+    pub dark: Option<f64>,
 }
 
 impl Skulls {
@@ -122,6 +124,7 @@ impl Skulls {
             invasion: None,
             tags: Vec::new(),
             swarm: None,
+            dark: None,
         }
     }
 
@@ -623,8 +626,9 @@ impl Instance {
         let mut near = near.into_iter();
         match near.find(|&(_, origin, prop)| self.may_start(origin, prop)) {
             Some((_, origin, prop)) => Some(self.wave(origin, prop, 0, now)),
-            // Else a Dark Heart's quest (crate::dark_hearts).
-            None => self.use_heart(session, named, now),
+            // Else a Dark Heart's quest (crate::dark_hearts), or a five-star dungeon's next wave.
+            None => (self.use_heart(session, named, now))
+                .or_else(|| self.use_console(session, named, now)),
         }
     }
 
@@ -639,6 +643,8 @@ impl Instance {
             } else if let Some((_, totem)) = self.standing(prop) {
                 let (at, boss) = (totem.at, totem.boss);
                 debug!(world = %self.id(), ?at, boss, "a struck totem may not start yet");
+            } else if let Some(origin) = run {
+                events.extend(self.strike_console(origin, prop, now));
             }
         }
         events

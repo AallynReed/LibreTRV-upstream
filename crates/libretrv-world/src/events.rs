@@ -384,6 +384,21 @@ pub enum WorldEvent {
         /// For a Pinnacle: its floor's text and region size (`quest` in shadow_tower.yaml).
         titan: Option<crate::tower::FloorQuest>,
     },
+    /// A five-star run's own quest is there for the recipient, who holds its console's column, as it
+    /// stands ([`crate::five_star`]).
+    MasterQuestShown(Box<crate::five_star::MasterQuest>),
+    /// The quest itself changed, for those who hold it: a wave began or was won, or the run is over.
+    MasterQuestTurned(Box<crate::five_star::MasterQuest>),
+    /// A five-star run is in the world quest service, wherever the recipient is: found, or there
+    /// before it came. The client's clock, wave and quests in the corner go by it.
+    MasterQuestListed(Box<crate::five_star::MasterQuest>),
+    /// How a run the service lists changed, and the run after it.
+    MasterQuestChanged {
+        master: Box<crate::five_star::MasterQuest>,
+        change: crate::five_star::MasterChange,
+    },
+    /// A five-star run's quest rests or is asked, or its creature came, for those who hold it.
+    KillQuestTurned(Box<crate::kill_quests::KillQuest>),
     /// A totem's quest changed ([`crate::skulls`]): a wave of it began, mobs of it died, a wipe
     /// armed it again, or it ended.
     QuestChanged {

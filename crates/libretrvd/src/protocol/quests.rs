@@ -17,12 +17,13 @@ use libretrv_world::world_quests::Swarm;
 
 use super::entities::{cell_fields, entity_update, transform};
 use super::events::action_event;
+use super::five_star::FIVE_STAR_TAGS;
 use crate::world::net_event::{self, Param};
 
 /// The kind byte of a quest's entity, its totem's (the totem's prefab).
-const QUEST_KIND_BYTE: u8 = 0x4e;
+pub(super) const QUEST_KIND_BYTE: u8 = 0x4e;
 
-const CONTROLLER: u64 = 0xc0;
+pub(super) const CONTROLLER: u64 = 0xc0;
 
 /// The quest's region's shape, 0xC0 f9 f2: 2, an upright cylinder of radius 35.2 around f9 f3, as
 /// in most official assault quests, the shadow lair's among them.
@@ -59,7 +60,7 @@ const TEXTS: [(u64, &str); 3] = [
 /// The quest's tag, 0xD4 f0.
 const TAG: &str = "assaultquest";
 
-const IN_SCHEMA: &str = "the quest's fields are in the component schema, of their types";
+pub(super) const IN_SCHEMA: &str = "the quest's fields are in the component schema, of their types";
 
 /// What a room's totem's quest shows ([`quest_spawn`]): its name (0xC0 f21, as on the official
 /// quests; [`libretrv_world::world_quests`]), its waves' mobs' prefabs and a Pinnacle's text and
@@ -80,18 +81,7 @@ pub struct Assaulted<'a> {
 #[must_use]
 pub fn quest_spawn(quest: u64, trigger: &str, at: [i32; 3], shown: &Assaulted<'_>) -> RawMessage {
     let Assaulted { name, waves, titan } = *shown;
-    let own = encode_sections(&[Object {
-        fields: vec![
-            Field {
-                number: 0,
-                value: Value::Bytes(b""),
-            },
-            Field {
-                number: 2,
-                value: Value::Varint(zigzag(2)),
-            },
-        ],
-    }]);
+    let own = quest_own();
     let position = at.map(|v| v as f32);
     let assault = assault(trigger, at, waves, titan);
     let tags = assault_tags();
@@ -177,12 +167,27 @@ fn assault_tags() -> Body {
     tags
 }
 
-/// A quest's tags, 0xD4: f0 `tags`, f1 [`DUNGEON_TAG`] for a large dungeon's quest (`dungeon`),
-/// else none.
-fn quest_tags(tags: &[&str], dungeon: bool) -> Body {
+/// A quest's own 0x00.
+pub(super) fn quest_own() -> Vec<u8> {
+    encode_sections(&[Object {
+        fields: vec![
+            Field {
+                number: 0,
+                value: Value::Bytes(b""),
+            },
+            Field {
+                number: 2,
+                value: Value::Varint(zigzag(2)),
+            },
+        ],
+    }])
+}
+
+/// A quest's tags, 0xD4: f0 `tags`, f1 `added`, [`DUNGEON_TAG`] for a large dungeon's quest, a
+/// five-star one's its own two, none for a lair's.
+pub(super) fn quest_tags(tags: &[&str], added: &[&str]) -> Body {
     let strings =
         |tags: &[&str]| Val::List(tags.iter().map(|tag| Val::Str((*tag).to_owned())).collect());
-    let added: &[&str] = if dungeon { &[DUNGEON_TAG] } else { &[] };
     let mut body = Body::new(0xd4).expect(IN_SCHEMA);
     body.set(0, strings(tags))
         .and_then(|body| body.set(1, strings(added)))
@@ -192,7 +197,7 @@ fn quest_tags(tags: &[&str], dungeon: bool) -> Body {
 
 /// A kill quest's 0xC2 section 1 ([`KILL`]): its boss's id, eight bytes, 0 for one not born, its
 /// adds' ids and whether they came (the DW's spawns and engages).
-fn kill_ids(born: Option<&libretrv_world::kill_quests::Born>) -> Vec<u8> {
+pub(super) fn kill_ids(born: Option<&libretrv_world::kill_quests::Born>) -> Vec<u8> {
     let boss = born.map_or(0, |born| born.boss.0);
     let adds = born.map_or(&[][..], |born| &born.adds[..]);
     let items = adds.iter().map(|add| Value::Fixed64(add.0)).collect();
@@ -223,7 +228,7 @@ fn kill_ids(born: Option<&libretrv_world::kill_quests::Born>) -> Vec<u8> {
 
 /// An ended assault quest's trigger cell, 0xEE s0 f2: none (the 3 ends of adventure
 /// dungeons' skulls and the 4 spawns of ended ones).
-const NO_TRIGGER: [i32; 3] = [i32::MAX; 3];
+pub(super) const NO_TRIGGER: [i32; 3] = [i32::MAX; 3];
 
 /// The chat notice of a quest's end, sent top level on the world connection to each player it
 /// credits (`world_line`): seen DW, in the end's frame after its
@@ -293,7 +298,7 @@ fn totem_shown(totem: u64, running: bool, armed: Option<i64>) -> RawMessage {
 /// is its mobs alive (active while not empty), 5 its radius, 6 its circle, 7 out of range while
 /// it runs. Fields 10 to 12 are its texts and 13 how many died. The HUD shows that as "Enemies
 /// killed: {f13} / {f1}" (`FUN_140825a00`).
-const SWARM: u64 = 0x2ac;
+pub(super) const SWARM: u64 = 0x2ac;
 
 /// What every official swarm quest showed: before it, while it runs, away from it.
 const SWARM_TEXTS: [(u64, &str); 3] = [
@@ -336,7 +341,7 @@ fn swarm_body(trigger: &str, at: [i32; 3], swarm: &Swarm, ended: bool) -> Body {
 
 /// A swarm's mobs alive as its s1 f4 lists them, `live` entries, each empty. The entry's class
 /// is unknown, and the client reads only whether the list is empty (`FUN_1403c8d20`).
-fn swarm_live(live: usize) -> Val {
+pub(super) fn swarm_live(live: usize) -> Val {
     Val::List(vec![Val::Obj(Obj::new()); live])
 }
 
@@ -432,7 +437,7 @@ const HEART_SHAPE: i64 = 4;
 
 /// The marker the quest names, 0xC0 f15 and f16, and its 0x180 f0 once it ended: the
 /// red X stamped over its lair at its end.
-const HEART_MARKER: &str = "poi/red_x";
+pub(super) const HEART_MARKER: &str = "poi/red_x";
 
 /// The completion prefabs' kind in 0x17E f1 (2 for each of the refuge's 4 portals).
 const PORTAL_KIND: i64 = 2;
@@ -440,8 +445,8 @@ const PORTAL_KIND: i64 = 2;
 /// The components of a Dark Heart's quest past 0xC0 and 0x1EE: its end's marker (0x180), its
 /// trigger's cell (0x266), a list the end sets (0x1A8) and its completion portals (0x17E). Each
 /// is a flag at its end (what they do unknown).
-const MARKER: u64 = 0x180;
-const TRIGGER_CELL: u64 = 0x266;
+pub(super) const MARKER: u64 = 0x180;
+pub(super) const TRIGGER_CELL: u64 = 0x266;
 const ENDED_LIST: u64 = 0x1a8;
 const PORTALS: u64 = 0x17e;
 
@@ -461,18 +466,7 @@ pub fn heart_spawn(
     prism: &str,
     last: f64,
 ) -> RawMessage {
-    let own = encode_sections(&[Object {
-        fields: vec![
-            Field {
-                number: 0,
-                value: Value::Bytes(b""),
-            },
-            Field {
-                number: 2,
-                value: Value::Varint(zigzag(2)),
-            },
-        ],
-    }]);
+    let own = quest_own();
     let cell = |cell: [i32; 3]| Val::Ints(cell.map(i64::from).to_vec());
     let position = quest.at.map(|v| v as f32);
     let (low, high) = quest.region;
@@ -632,7 +626,7 @@ pub fn prism_lifetime(prism: u64, last: f64) -> RawMessage {
 /// boss's prefab, 1 its name key, which the HUD's `$Quest_KillDescription` names. Field 2 is its
 /// minions' prefabs, 3 its boss born, 4 its boss dead. The visitor is `FUN_140827620`, the
 /// description `FUN_1408274e0`, and `FUN_1408275b0` and `FUN_1408275c0` read f3 and f4.
-const KILL: u64 = 0xc2;
+pub(super) const KILL: u64 = 0xc2;
 
 /// The quest's tags, 0xD4 f0 by its type (a kill's [`KILL_TAGS`], an assault's [`TAG`]) and f1
 /// [`DUNGEON_TAG`] for a large dungeon's quests, none for a lair's (every Drowned World quest).
@@ -647,8 +641,8 @@ const OFFER_LARGE: &str = "gameplay/tinyquest/offer_3star";
 
 /// A lesser boss's region's shape, and a large dungeon's boss's: a box from the cell
 /// f9 f0 to f9 f1. Shapes 4 to 6 are the box between them.
-const LESSER_SHAPE: i64 = 4;
-const BOSS_SHAPE: i64 = 5;
+pub(super) const LESSER_SHAPE: i64 = 4;
+pub(super) const BOSS_SHAPE: i64 = 5;
 
 /// What each role's quest carries: 0xC0 f10, its region's shape and f9 f4 (unknown).
 fn kill_form(role: QuestRole) -> (i64, i64, &'static [i64]) {
@@ -671,6 +665,14 @@ fn kill_marker(role: QuestRole, ended: bool) -> Option<&'static str> {
     }
 }
 
+/// [`kill_marker`] of `quest`; none for a five-star dungeon's, whose own quest holds it.
+fn quest_marker(quest: &KillQuest, ended: bool) -> Option<&'static str> {
+    if quest.five_star.is_some() {
+        return None;
+    }
+    kill_marker(quest.role, ended)
+}
+
 /// The quest portals' kinds in 0x17E f1: 1 the completion spot's, beside the boss, 2 the
 /// exit's. The lairs' and bosses' quests hold [1, 2], the first beside the quest's cell. Which
 /// spot is which is a guess.
@@ -689,20 +691,9 @@ fn portal_kind(spot: Spot) -> i64 {
 /// 0x17E.
 #[must_use]
 pub fn kill_spawn(quest: &KillQuest, chest: &str, trigger: &str) -> RawMessage {
-    let own = encode_sections(&[Object {
-        fields: vec![
-            Field {
-                number: 0,
-                value: Value::Bytes(b""),
-            },
-            Field {
-                number: 2,
-                value: Value::Varint(zigzag(2)),
-            },
-        ],
-    }]);
+    let own = quest_own();
     let (kind, shape, f4) = kill_form(quest.role);
-    let marker = kill_marker(quest.role, quest.ended);
+    let marker = quest_marker(quest, quest.ended);
     let cell = |cell: [i32; 3]| Val::Ints(cell.map(i64::from).to_vec());
     let position = quest.at.map(|v| v as f32);
     let (low, high) = quest.region;
@@ -728,7 +719,11 @@ pub fn kill_spawn(quest: &KillQuest, chest: &str, trigger: &str) -> RawMessage {
         (14, Val::List(vec![chest])),
         (15, Val::Str(HEART_MARKER.to_owned())),
         (16, Val::Str(HEART_MARKER.to_owned())),
-        (23, Val::List(vec![offer])),
+        // A five-star dungeon's says whether it rests, and offers nothing.
+        match quest.five_star {
+            Some(part) => (20, Val::Bool(part.rests)),
+            None => (23, Val::List(vec![offer])),
+        },
     ];
     let name = quest.name.iter().map(|name| (21, Val::Str(name.clone())));
     for (num, value) in fields.into_iter().chain(name) {
@@ -766,7 +761,9 @@ pub fn kill_spawn(quest: &KillQuest, chest: &str, trigger: &str) -> RawMessage {
             Some(assault(trigger, at, waves, None))
         }
         Objective::Swarm(swarm) => {
-            let at = if quest.ended { NO_TRIGGER } else { quest.at };
+            let rests = quest.five_star.is_some_and(|part| part.rests);
+            let gone = quest.ended || rests;
+            let at = if gone { NO_TRIGGER } else { quest.at };
             Some(swarm_body(trigger, at, swarm, quest.ended))
         }
         Objective::Invasion(invasion) => {
@@ -785,7 +782,17 @@ pub fn kill_spawn(quest: &KillQuest, chest: &str, trigger: &str) -> RawMessage {
     if let Some(assaulted) = &assaulted {
         entity.push(assaulted);
     }
-    entity.push_default(0x0c).expect(IN_SCHEMA);
+    match quest.five_star {
+        Some(part) => {
+            let mut parent = Body::new(0x0c).expect(IN_SCHEMA);
+            let master = Val::I64(part.master.0.cast_signed());
+            parent.set(2, master).expect(IN_SCHEMA);
+            entity.push(&parent);
+        }
+        None => {
+            entity.push_default(0x0c).expect(IN_SCHEMA);
+        }
+    }
     let tags = match quest.objective {
         Objective::Kill { .. } => Some(&KILL_TAGS[..]),
         Objective::Skulls(_) => Some(&[TAG][..]),
@@ -793,7 +800,12 @@ pub fn kill_spawn(quest: &KillQuest, chest: &str, trigger: &str) -> RawMessage {
         Objective::Invasion(_) => None,
     };
     if let Some(tags) = tags {
-        entity.push(&quest_tags(tags, quest.role != QuestRole::Lair));
+        let added = match quest.role {
+            _ if quest.five_star.is_some() => &FIVE_STAR_TAGS[..],
+            QuestRole::Lair => &[],
+            QuestRole::Lesser | QuestRole::Boss => &[DUNGEON_TAG],
+        };
+        entity.push(&quest_tags(tags, added));
     }
     if let Some(marker) = marker {
         let mut shown = Body::new(MARKER).expect(IN_SCHEMA);
@@ -811,7 +823,8 @@ pub fn kill_spawn(quest: &KillQuest, chest: &str, trigger: &str) -> RawMessage {
         .and_then(|list| list.set(1, Val::Bool(quest.ended)))
         .expect(IN_SCHEMA);
     entity.push(&list);
-    if marker.is_some() && !quest.portals.is_empty() {
+    // A five-star dungeon's boss's quest names them too, though its end places none.
+    if (marker.is_some() || quest.five_star.is_some()) && !quest.portals.is_empty() {
         let n = quest.portals.len();
         let cells = quest.portals.iter().map(|&(_, at)| cell(at)).collect();
         let kinds = quest
@@ -823,7 +836,7 @@ pub fn kill_spawn(quest: &KillQuest, chest: &str, trigger: &str) -> RawMessage {
             .set(0, Val::List(cells))
             .and_then(|p| p.set(1, Val::List(kinds.collect())))
             .and_then(|p| p.set(2, Val::List(vec![Val::F32(0.0); n])))
-            .and_then(|p| p.set(3, Val::Bool(quest.ended)))
+            .and_then(|p| p.set(3, Val::Bool(quest.ended && marker.is_some())))
             .expect(IN_SCHEMA);
         entity.push(&portals);
     }
@@ -848,7 +861,7 @@ pub fn kill_end(quest: &KillQuest, granted: [f32; 3]) -> Vec<RawMessage> {
     let event = net_event::QUEST_REWARDS_GRANTED;
     let component = net_event::QUEST_CONTROLLER_COMPONENT;
     let rewards = action_event(id, event, &[Param::Vec3f(granted)], component);
-    let marker = kill_marker(quest.role, true);
+    let marker = quest_marker(quest, true);
     let mut run = UpdateBuilder::new();
     let mut controller = Delta::new(CONTROLLER).expect(IN_SCHEMA);
     controller.set(12, Val::Bool(true)).expect(IN_SCHEMA);
@@ -922,27 +935,42 @@ pub const ASSAULT_SHAPE: i64 = REGION_SHAPE;
 /// A Dark Heart's quest's region shape (0xC6 f6 f1), its 0xC0 f9 f2's.
 pub const HEART_QUEST_SHAPE: i64 = HEART_SHAPE;
 
-/// The update of the world quest service `service` inserting each of `done`, `(quest, cell,
-/// shape)`, into 0xC6 f6, of `count` entries after them. The official server sends one insert
-/// at each quest's end. Each is `ee06`, the element tag of the count, op 1, the quest's id,
-/// `{0: its cell, 1: its shape}`. f2 is left out, as the official inserts leave it.
+/// A quest ended, as the world quest service lists it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct QuestDone {
+    /// Its cell.
+    pub at: [i32; 3],
+    /// Its region's shape.
+    pub shape: i64,
+    /// The key of its dungeon's hex on the world map, a five-star run's own quest's alone.
+    pub hex: Option<i64>,
+}
+
+/// The update of the world quest service `service` inserting each of `done`, by its quest, into 0xC6
+/// f6, of `count` entries after them. The official server sends one insert at each quest's end. Each
+/// is `ee06`, the element tag of the count, op 1, the quest's id, `{0: its cell, 1: its shape, 2: its
+/// hex}`. f2 is left out but for a five-star run's, as the official inserts leave it.
 #[must_use]
-pub fn world_quests_done(service: u64, count: usize, done: &[(u64, [i32; 3], i64)]) -> RawMessage {
+pub fn world_quests_done(service: u64, count: usize, done: &[(u64, QuestDone)]) -> RawMessage {
     use libretrv_content::binfab::Element;
     use libretrv_content::varint::write_uleb;
     let mut body = Vec::new();
     write_uleb(Element::Composite(6).token(6), &mut body);
     write_uleb(Element::Composite(2).token(count as u64), &mut body);
-    for &(quest, cell, shape) in done {
+    for &(quest, QuestDone { at, shape, hex }) in done {
         body.push(1);
         write_uleb(zigzag(quest.cast_signed()), &mut body);
         write_uleb(Element::Scalar(0xc).token(0), &mut body);
         write_uleb(Element::Scalar(0).token(3), &mut body);
-        for value in cell {
+        for value in at {
             write_uleb(zigzag(i64::from(value)), &mut body);
         }
         write_uleb(Element::Scalar(0).token(1), &mut body);
         write_uleb(zigzag(shape), &mut body);
+        if let Some(hex) = hex {
+            write_uleb(Element::Scalar(0).token(2), &mut body);
+            write_uleb(zigzag(hex), &mut body);
+        }
         body.push(0x1e);
     }
     body.extend_from_slice(&[0x04, 0x00, 0x1e]);
