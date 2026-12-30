@@ -976,7 +976,7 @@ EOF
 # builds it. trvd holds it against its key and serves it (launcher.client); the launcher does the
 # same again.
 
-CLIENT_REPO=${LIBRETRV_CLIENT_REPO:-RickSteadX/LibreTRV-client}
+CLIENT_REPO=${LIBRETRV_CLIENT_REPO:-LibreTRV/LibreTRV-client}
 CLIENT_API=https://api.github.com
 
 # ask QUESTION: one line typed or pasted, not shown.

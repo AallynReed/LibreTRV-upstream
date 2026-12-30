@@ -507,7 +507,7 @@ auth:
   # require one whose kit lacks it: hand out a new kit after a change.
   key_exchange: require
 
-# What the LibreTRV launcher (https://github.com/RickSteadX/LibreTRV-Launcher) learns at
+# What the LibreTRV launcher (https://github.com/LibreTRV/LibreTRV-Launcher) learns at
 # auth.public_url/launcher.json: the addresses above, and these. A player signs in there, and the
 # launcher starts the game signed in.
 launcher:

@@ -32,7 +32,7 @@ You need git, a recent Rust ([rustup.rs](https://rustup.rs)), your own game inst
 GitHub repository `trove-dungeon-archive` (its zip will do). There are no prebuilt binaries.
 
 ```sh
-git clone https://github.com/RickSteadX/LibreTRV.git LibreTRV && cd LibreTRV
+git clone https://github.com/LibreTRV/LibreTRV.git LibreTRV && cd LibreTRV
 ./libretrv import <game install> <dungeon archive>
 ./libretrv run
 ```
