@@ -2604,7 +2604,7 @@ impl Sim {
         let before = self.ents.vitals.get(&id).copied();
         let mut out = Application::default();
         for path in paths.unwrap_or_default() {
-            if !Readiness::of_chain(path, &content.prefabs).chain_ready() {
+            if !Readiness::of_mob_chain(path, &content.prefabs).chain_ready() {
                 debug!(effect = %path, "a mob's own effect the engine does not run whole");
                 continue;
             }
@@ -2684,7 +2684,7 @@ impl Sim {
             )
         };
         for path in attached {
-            if !sizes(path) && !Readiness::of_chain(path, &content.prefabs).chain_ready() {
+            if !sizes(path) && !Readiness::of_mob_chain(path, &content.prefabs).chain_ready() {
                 debug!(effect = %path, "a mob's zone spawn's effect the engine does not run whole");
                 continue;
             }

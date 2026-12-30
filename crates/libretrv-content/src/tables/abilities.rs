@@ -1595,6 +1595,17 @@ impl Readiness {
         Self::reaching(&item, vec![path], effects, None, false)
     }
 
+    /// [`Readiness::of_chain`] of what a mob casts: a target it puts up stands
+    /// ([`Prefab::is_target`]).
+    #[must_use]
+    pub fn of_mob_chain(path: &str, effects: &Prefabs) -> Self {
+        let item = AbilityUse {
+            path: prefab_key(path),
+            ..AbilityUse::default()
+        };
+        Self::reaching(&item, vec![path], effects, None, true)
+    }
+
     /// What `ability` needs, the chain the prefabs from `start` reach, `own` a mob's use run beside
     /// a walker's swings, a `mob`'s chain stopping at an [`super::NPC_RANKED`] impact's creature.
     fn reaching<'a>(
@@ -1915,7 +1926,7 @@ impl Readiness {
                 && MINION_KINDS
                     .iter()
                     .filter(|kind| {
-                        let stands = prefab.is_body() || prefab.is_target() || unhurt;
+                        let stands = prefab.is_body() || (mob && prefab.is_target()) || unhurt;
                         !(**kind == HEALTH && stands)
                     })
                     .any(|kind| prefab.has(*kind));
