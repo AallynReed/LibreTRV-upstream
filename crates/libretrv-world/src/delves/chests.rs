@@ -105,6 +105,7 @@ pub struct ChestsData {
     pub warpseed: Counted,
     pub trophy_case: ByChest,
     pub banner: ByChestPrefix,
+    pub path_unlock: ByChestPrefix,
     pub boss_unlock: BossBanner,
     pub boss_banner: BossBanner,
     pub finds: Vec<Find>,
@@ -122,6 +123,9 @@ pub struct Find {
     /// The least depth it is found at.
     #[serde(default)]
     pub from: u32,
+    /// The greatest depth it is found at; any when left out.
+    #[serde(default)]
+    pub to: Option<u32>,
     pub standard: f32,
     pub heavy: f32,
     /// How many, evenly from the first to the last.
@@ -178,7 +182,7 @@ impl<T: Copy> BySource<T> {
     }
 }
 
-/// loot.yaml `chests.rarity`: each source's rows.
+/// loot.yaml `chests.rarity`: each source's rows, for the zone levels below those where it goes by data/loot.yaml's.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Rarities {
@@ -237,6 +241,24 @@ pub struct ByChestPrefix {
     pub prefix: String,
     pub standard: f32,
     pub heavy: f32,
+    /// The most a hit gives, from one on, each as often.
+    #[serde(default = "single")]
+    pub most: Most,
+}
+
+/// [`ByChestPrefix::most`], by the chest.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Most {
+    pub standard: u32,
+    pub heavy: u32,
+}
+
+fn single() -> Most {
+    Most {
+        standard: 1,
+        heavy: 1,
+    }
 }
 
 /// The boss's own item, `prefix` + its prefab's tail, at a percent.
@@ -528,16 +550,25 @@ pub(crate) fn chest_items(
         for find in &chests.finds {
             let here = find.biomes.is_empty() || find.biomes.iter().any(|b| b == roll.biome);
             let hit = dice.unit() * 100.0 < at(find.standard, find.heavy);
-            if here && roll.depth >= find.from && hit {
+            let deep = roll.depth >= find.from && find.to.is_none_or(|to| roll.depth <= to);
+            if here && deep && hit {
                 let [low, high] = find.count;
                 let more = dice.below(i64::from(high.saturating_sub(low)) + 1);
                 stacks.push((find.item.as_str(), low + u32::try_from(more).unwrap_or(0)));
             }
         }
-        let banner = &chests.banner;
-        let part = (dice.unit() * 100.0 < at(banner.standard, banner.heavy))
-            .then(|| one_under(content, &banner.prefix, &mut dice))
-            .flatten();
+        let mut parts = Vec::new();
+        for own in [&chests.banner, &chests.path_unlock] {
+            if dice.unit() * 100.0 < at(own.standard, own.heavy) {
+                let most = if heavy {
+                    own.most.heavy
+                } else {
+                    own.most.standard
+                };
+                let count = 1 + dice.below(i64::from(most.max(1)));
+                parts.extend((0..count).filter_map(|_| one_under(content, &own.prefix, &mut dice)));
+            }
+        }
         let tail = roll.boss.rsplit('/').next().unwrap_or(roll.boss);
         let own = [&chests.boss_banner, &chests.boss_unlock].map(|own| {
             (dice.unit() * 100.0 < own.chance)
@@ -545,7 +576,8 @@ pub(crate) fn chest_items(
                 .filter(|path| content.items.get(path).is_some())
         });
         items.extend(
-            part.into_iter()
+            parts
+                .into_iter()
                 .chain(own.into_iter().flatten())
                 .map(|item| ItemStack::new(item, 1)),
         );
@@ -576,9 +608,9 @@ fn one_under(content: &WorldContent, prefix: &str, dice: &mut Dice) -> Option<St
 }
 
 /// `count` loot pieces for `wearer` with `magic_find` at zone level `zone`. Each is drawn from
-/// the first of `rows` that holds there (the last past them all). Then it is raised by Magic Find
-/// up to the zone row's `most` (`crate::drops`), with whether it was. There are fewer where the
-/// install has none it wears.
+/// the first of `rows` that holds there, past them all as any other piece of that level is. Then it
+/// is raised by Magic Find up to the zone row's `most` (`crate::drops`), with whether it was. There
+/// are fewer where the install has none it wears.
 pub(crate) fn pieces(
     content: &WorldContent,
     rows: &[RarityRow],
@@ -589,19 +621,14 @@ pub(crate) fn pieces(
 ) -> Vec<(ItemStack, bool)> {
     let rules = &content.data.loot().gear;
     let chance = content.data.tuning().loot.magic_find.chance(magic_find);
-    let row = rows.iter().find(|row| row.to >= zone).or(rows.last());
-    let Some(row) = row else {
-        return Vec::new();
-    };
+    let row = rows.iter().find(|row| row.to >= zone);
     let made = (0..count).filter_map(|turn| {
         let seed = crate::worldgen::mix(seed.wrapping_add(u64::from(turn) + 1));
         let mut dice = Dice(seed);
-        let drawn = match row.rarity.draw(&mut dice)? {
-            DropRarity::Is(rarity) => rarity,
-            DropRarity::Shadow => match rules.shadow.draw(&mut dice)? {
-                DropRarity::Is(rarity) => rarity,
-                DropRarity::Shadow => return None,
-            },
+        let kind = libretrv_store::WorldKind::Delve;
+        let drawn = match row {
+            Some(row) => rules.drawn(&row.rarity, &mut dice)?,
+            None => rules.rarity_at(kind, zone, &mut dice)?,
         };
         let rarity = drops::magic_find(drawn, chance, rules.most_at(zone), &mut dice);
         let stars = rules.stars.draw(&mut dice)?.0;
@@ -832,9 +859,11 @@ impl Registry {
                 loot.trophies.path
             };
             // Its tag's own row rolls with the kill's loot; the rest of the delve's rate here.
+            let spec = (content.prefabs.get(&death.prefab)).and_then(|prefab| prefab.loot);
+            let factor = spec.map_or(1.0, |spec| spec.factor);
             let had = |tag: &str| -> f32 {
                 let rolls = content.loot_tags.rolls(tag).iter();
-                rolls.map(|roll| roll.chance).sum()
+                rolls.map(|roll| roll.chance_at(factor)).sum()
             };
             let trophy = (death.tags.iter())
                 .find_map(|tag| Some((trophy_of(&content, tag)?, (rate - had(tag)).max(0.0))));
@@ -843,9 +872,7 @@ impl Registry {
                 delve.plans.made(n).map_or(0, |plan| plan.depth)
             });
             let coin = loot.xp_coin.on && !boss && depth >= loot.xp_coin.from_depth;
-            let reach = (content.prefabs.get(&death.prefab))
-                .and_then(|prefab| prefab.loot)
-                .map_or(near.reach, |spec| spec.reach);
+            let reach = spec.map_or(near.reach, |spec| spec.reach);
             let killer = death
                 .killer
                 .filter(|k| instance.sim.players.contains_key(k));
@@ -1088,10 +1115,19 @@ mod tests {
                 let allowed = match (zone, source) {
                     (1, ChestSource::Heavy) => vec![item_rarity::LEGENDARY],
                     (1, _) => vec![item_rarity::EPIC, item_rarity::LEGENDARY],
+                    (7, _) => vec![
+                        item_rarity::LEGENDARY,
+                        item_rarity::RELIC,
+                        item_rarity::RESPLENDENT,
+                        item_rarity::SHADOW1,
+                        item_rarity::SHADOW2,
+                    ],
                     _ => vec![
                         item_rarity::LEGENDARY,
                         item_rarity::RESPLENDENT,
                         item_rarity::SHADOW1,
+                        item_rarity::SHADOW2,
+                        item_rarity::SHADOW3,
                     ],
                 };
                 assert!(
@@ -1099,6 +1135,20 @@ mod tests {
                     "{prefab}: {rarities:?}"
                 );
             }
+        }
+        // At 15 as any other chest's: 75 Relic and 68 Legendary pieces of 193 seen.
+        let made = pieces(
+            content,
+            &chests.rarity.standard,
+            15,
+            (&wearer, 0.0),
+            2_000,
+            7,
+        );
+        for wanted in [item_rarity::LEGENDARY, item_rarity::RELIC] {
+            let is = |piece: &&(ItemStack, bool)| matches!(&piece.0.data, ItemData::Gear(data) if data.rarity == wanted);
+            let share = made.iter().filter(is).count() as f32 / made.len() as f32;
+            assert!((0.28..0.42).contains(&share), "{wanted}: {share}");
         }
     }
 
@@ -1150,6 +1200,7 @@ mod tests {
         let loot = |count: f32, reach: f32| LootSpec {
             count,
             floor: item_rarity::EPIC,
+            factor: 1.0,
             reach,
         };
         let standard = Prefab {

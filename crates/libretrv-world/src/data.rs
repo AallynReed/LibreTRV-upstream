@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use libretrv_content::tables::item_rarity;
+use libretrv_content::tables::{LootSpec, item_rarity};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
@@ -1083,20 +1083,20 @@ pub struct Loot {
 }
 
 /// Magic Find's trigger on a dropped gear piece (tuning.yaml's `loot.magic_find`,
-/// [`crate::drops`]): each step's chance is the looter's MagicFind times `per_point`,
-/// at most `most_chance`.
+/// [`crate::drops`]): each step's chance is the looter's MagicFind over itself and `half_at`.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MagicFind {
-    pub per_point: f32,
-    pub most_chance: f32,
+    /// The MagicFind whose steps hit one time in two.
+    pub half_at: f32,
 }
 
 impl MagicFind {
-    /// The chance of each step for a looter of `magic_find`, from 0 to `most_chance`.
+    /// The chance of each step for a looter of `magic_find`, from 0 to under 1.
     #[must_use]
     pub fn chance(&self, magic_find: f32) -> f32 {
-        (magic_find * self.per_point).clamp(0.0, self.most_chance)
+        let magic_find = magic_find.max(0.0);
+        magic_find / (magic_find + self.half_at)
     }
 }
 
@@ -1698,8 +1698,13 @@ pub struct LootRules {
     /// box, `tier<N>_generic`.
     pub gem_boxes: BTreeMap<u8, String>,
     /// A gem world's colour of its gem boxes, by its adventure2 file's key ([`LootRules::gem_box`]).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "unique")]
     pub gem_box_colours: BTreeMap<String, String>,
+    /// What a world boss has over its prefab's 0x4E.
+    pub world_boss: WorldBossLoot,
+    /// The creatures broken quest chests leave.
+    #[serde(default)]
+    pub chest_brood: Vec<Brood>,
     /// The Gearcrafter's Vault's.
     pub vault: LootVault,
     /// What a broken block gives beside its own item.
@@ -1723,6 +1728,53 @@ impl LootRules {
             Some(colour) => format!("item/lootbox/gems/{tier}{colour}"),
             None => format!("item/lootbox/gems/{generic}"),
         })
+    }
+}
+
+/// A row of loot.yaml's `chest_brood`: a creature a broken quest chest leaves for each of its looters near it, by
+/// chance.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Brood {
+    /// The lowest and highest zone level it holds at.
+    pub zones: [u8; 2],
+    /// The chests' prefabs.
+    pub chests: Vec<String>,
+    /// The creature's prefab, a mob of the roster.
+    pub prefab: String,
+    /// How far from the chest a looter stands at most to be left one, in blocks.
+    pub reach: f32,
+    /// Its percent chance for each of them.
+    pub chance: f32,
+    /// From when after its birth it bursts by itself, once it is after somebody; never when left out.
+    #[serde(default)]
+    pub bursts_ms: Option<u64>,
+    /// How long after its birth it goes, where nobody killed it or made it burst: a world that holds one never rests.
+    #[serde(rename = "lasts_ms", deserialize_with = "millis")]
+    pub lasts: Duration,
+    /// Where it comes from.
+    pub src: Marker,
+}
+
+/// loot.yaml's `world_boss`: what a mob tagged [`crate::spawner::WORLD_BOSS_TAG`] has over its prefab's 0x4E.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorldBossLoot {
+    /// Over its f7, its pieces.
+    pub count: f32,
+    /// Over its f13, its drop factor.
+    pub factor: f32,
+}
+
+impl WorldBossLoot {
+    /// A world boss's 0x4E whose prefab's is `loot`.
+    #[must_use]
+    pub fn over(&self, loot: LootSpec) -> LootSpec {
+        LootSpec {
+            count: loot.count + self.count,
+            factor: loot.factor + self.factor,
+            ..loot
+        }
     }
 }
 
@@ -1845,6 +1897,23 @@ pub enum DropRarity {
     Shadow,
 }
 
+impl DropRarity {
+    /// The rarity, a `KItemRarity`; none's for `Shadow`.
+    #[must_use]
+    pub fn level(self) -> i64 {
+        match self {
+            Self::Is(rarity) => rarity,
+            Self::Shadow => item_rarity::NONE,
+        }
+    }
+
+    /// Whether it is a Crystal level.
+    #[must_use]
+    pub fn is_crystal(self) -> bool {
+        (item_rarity::CRYSTAL1..=item_rarity::CRYSTAL5).contains(&self.level())
+    }
+}
+
 impl<'de> Deserialize<'de> for DropRarity {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let name = String::deserialize(deserializer)?;
@@ -1918,8 +1987,8 @@ pub struct LootGear {
     pub crystal: LootCrystal,
 }
 
-/// loot.yaml's `gear.crystal`: the chance that a piece made in an adventure world is a Crystal
-/// piece instead ([`crate::drops`]), and the pieces it is one of.
+/// loot.yaml's `gear.crystal`: the Crystal pieces a roll gives ([`crate::loot_tags::Roll::crystal`]), and the chances
+/// the worlds' `crystal_gear_generator` service names to the client.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LootCrystal {
@@ -1929,26 +1998,20 @@ pub struct LootCrystal {
     pub slots: Vec<String>,
     /// The lowest zone level whose adventure worlds list the `crystal_gear_generator` service.
     pub service_from: u8,
-    /// The chances, each of one Crystal level.
+    /// The service's rows, each of one Crystal level.
     pub rows: Vec<CrystalRow>,
 }
 
-/// A row of loot.yaml's `gear.crystal.rows`: a percent chance per piece made where it holds.
+/// A row of loot.yaml's `gear.crystal.rows`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CrystalRow {
     /// Crystal1 to Crystal5.
     pub rarity: DropRarity,
-    /// Its percent chance per piece.
+    /// Its percent.
     pub chance: f32,
     /// Its lowest and highest zone level.
     pub zones: [u8; 2],
-    /// The biomes it holds in, any when left out.
-    #[serde(default)]
-    pub biomes: Vec<Biome>,
-    /// The sources it holds for, any when left out.
-    #[serde(default)]
-    pub from: Vec<crate::loot_tags::Source>,
     /// Where its chance comes from.
     pub src: Marker,
 }
@@ -1957,24 +2020,7 @@ impl CrystalRow {
     /// Its rarity, a `KItemRarity`.
     #[must_use]
     pub fn level(&self) -> i64 {
-        match self.rarity {
-            DropRarity::Is(rarity) => rarity,
-            DropRarity::Shadow => item_rarity::NONE,
-        }
-    }
-
-    /// Whether it holds for a piece of `source` made at zone level `level` in `biome`.
-    #[must_use]
-    pub fn holds(
-        &self,
-        level: u8,
-        biome: Option<Biome>,
-        source: Option<crate::loot_tags::Source>,
-    ) -> bool {
-        let [low, high] = self.zones;
-        let biome = self.biomes.is_empty() || biome.is_some_and(|b| self.biomes.contains(&b));
-        let from = self.from.is_empty() || source.is_some_and(|s| self.from.contains(&s));
-        (low..=high).contains(&level) && biome && from
+        self.rarity.level()
     }
 }
 
@@ -1990,11 +2036,10 @@ impl LootCrystal {
     /// The first fault: a row of no Crystal level, a chance off 0 to 100, zones past the highest
     /// or backwards, or rows with no piece.
     fn fault(&self) -> Option<String> {
-        let crystal = item_rarity::CRYSTAL1..=item_rarity::CRYSTAL5;
         let max = ZoneLevel::MAX.get();
         let fault = self.rows.iter().find_map(|row| {
             let [low, high] = row.zones;
-            if !crystal.contains(&row.level()) {
+            if !row.rarity.is_crystal() {
                 Some(format!("{:?} is no Crystal level", row.rarity))
             } else if !(0.0..=100.0).contains(&row.chance) {
                 Some(format!("chance {} is not from 0 to 100", row.chance))
@@ -2075,7 +2120,16 @@ impl LootGear {
             let row = self.rarity.iter().find(|row| row.zones[1] >= level);
             row.map(|row| &row.weights)
         });
-        match row?.draw(dice)? {
+        self.drawn(row?, dice)
+    }
+
+    /// The rarity a piece of `row` is drawn at with `dice`, a `Shadow` one's of `shadow`.
+    pub(crate) fn drawn(
+        &self,
+        row: &Weights<DropRarity>,
+        dice: &mut crate::gear::Dice,
+    ) -> Option<i64> {
+        match row.draw(dice)? {
             DropRarity::Is(rarity) => Some(rarity),
             DropRarity::Shadow => match self.shadow.draw(dice)? {
                 DropRarity::Is(rarity) => Some(rarity),
@@ -3543,8 +3597,11 @@ mod tests {
     #[test]
     fn builtin_data_refuses_broken_name() {
         let data = Data::builtin();
-        // Every prefab an `npc/` one but the Sawblade's, a creature filed among abilities.
-        let filed = |mob: &Mob| mob.prefab.starts_with("npc/") || mob.name == "moon_disk";
+        // Every prefab an `npc/` one but the Sawblade's and the Kraken Egg's, creatures filed among abilities and
+        // effects.
+        let elsewhere = ["moon_disk", "kraken_egg"];
+        let filed =
+            |mob: &Mob| mob.prefab.starts_with("npc/") || elsewhere.contains(&mob.name.as_str());
         assert!(data.roster().all(|(_, mob)| filed(mob)));
         assert_eq!(data.find("Fae"), None, "names are exact");
         let broken = BIOMES_YAML.replacen("trog_dinoboss: 3", "trog_dinosaur: 3", 1);
@@ -3621,7 +3678,7 @@ mod tests {
         let refused = Data::parse(MOBS_YAML, BIOMES_YAML, TUNING_YAML, &typo).unwrap_err();
         assert!(refused.0.contains("repeats_ms"), "{refused}");
         // loot.yaml: a rarity that is none, a zone level with no row, weights that sum to 0.
-        let typo = LOOT_YAML.replacen("Rare: 15", "Rar: 15", 1);
+        let typo = LOOT_YAML.replacen("Rare: 49", "Rar: 49", 1);
         let refused = read::<LootRules>("loot.yaml", &typo).unwrap_err();
         assert!(refused.0.contains("Rar is not a rarity"), "{refused}");
         let mut gap = data.loot().clone();

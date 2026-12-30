@@ -1389,6 +1389,19 @@ impl Sim {
         self.take_away(owned, now)
     }
 
+    /// Bursts the live mobs due by `now` that are after somebody ([`crate::mobs::Mind::bursts_at`]): each dies as one
+    /// that fell out of the world does, its kill its foe's. One after nobody waits, for as long as it stays.
+    pub(crate) fn burst_due(&mut self, now: Instant) -> Vec<Outgoing> {
+        let minds = self.ents.brain.iter();
+        let due = minds.filter(|(_, mind)| {
+            let due = mind.bursts_at.is_some_and(|at| at <= now);
+            due && !mind.ai.dead() && mind.ai.target().is_some()
+        });
+        let due: Vec<EntityId> = due.map(|(&mob, _)| mob).collect();
+        let burst = due.into_iter().map(|mob| self.mob_falls(mob, now));
+        burst.flatten().collect()
+    }
+
     /// Lands `amount` of `struck` on the player of `session`, and sends it to every player present.
     fn player_hurt(
         &mut self,
