@@ -460,6 +460,19 @@ pub struct MobRoles {
     pub boss_minion: RoleFactors,
 }
 
+/// What a prefab's own tag `elite` adds to its role's factors (mob_tiers.yaml's `elite_prefab`;
+/// [`crate::mobs::MobRole::adds_elite`]).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ElitePrefab {
+    /// Added to the health factor.
+    pub health_add: f64,
+    /// Added to the stat 12 factor.
+    pub damage_add: f32,
+    /// Where the values come from.
+    pub source: String,
+}
+
 /// A prefab row of mob_tiers.yaml's `prefabs`: the prefabs it fits, by path (`*` any text) or by
 /// behaviour host, and their factors.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -700,6 +713,8 @@ pub struct MobTiers {
     levels: Vec<MobTier>,
     /// The roles' factors.
     pub roles: MobRoles,
+    /// What a prefab's own tag `elite` adds to them.
+    pub elite_prefab: ElitePrefab,
     prefabs: Vec<PrefabFactors>,
     #[serde(default)]
     fixed: Vec<FixedMob>,
@@ -779,6 +794,10 @@ impl MobTiers {
                 return Err(fault(format!("roles.{name}: a number out of range")));
             }
         }
+        let elite = &tiers.elite_prefab;
+        if !from_zero(elite.health_add) || !from_zero(elite.damage_add.into()) {
+            return Err(fault("elite_prefab: a number out of range".to_owned()));
+        }
         for (at, row) in tiers.prefabs.iter().enumerate() {
             if row.prefab.is_some() == row.host.is_some() {
                 return Err(fault(format!(
@@ -845,6 +864,7 @@ impl MobTiers {
         }
         let sources = (tiers.levels.iter().map(|row| &row.source))
             .chain(roles.iter().map(|(_, role)| &role.source))
+            .chain([&tiers.elite_prefab.source])
             .chain(tiers.prefabs.iter().map(|row| &row.source))
             .chain(tiers.fixed.iter().map(|row| &row.source))
             .chain(tiers.mods.iter().map(|row| &row.source));
