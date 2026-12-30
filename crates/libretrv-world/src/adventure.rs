@@ -1857,6 +1857,17 @@ impl AdventureGround {
                     .all(|(px, pz)| self.profile_alone(px, pz).layers.in_add(low));
                 (held && origin + chosen.low() > profile.height + 1).then_some(origin)
             }
+            GrowthLevel::Cavern => {
+                let void_of = |px, pz| {
+                    let profile = self.profile_alone(px, pz);
+                    let void = (profile.layers.air_bands()).max_by_key(|band| band.low);
+                    void.map(|band| (i32::from(band.low), i32::from(band.high)))
+                };
+                let (low, high) = void_of(x, z)?;
+                let hangs = (probes(chosen.base()).into_iter())
+                    .any(|(px, pz)| void_of(px, pz).is_none_or(|(at, _)| at < low - slack));
+                (!hangs && low + chosen.top() - chosen.low().min(0) <= high).then_some(low)
+            }
         }
     }
 
@@ -2426,7 +2437,8 @@ impl AdventureGround {
             None => shape.compose(&mut at),
         };
         if layers.bands.iter().any(Option::is_some) {
-            layers.clip_bands(height - shape.min_roof(), cleared);
+            let filled = cleared && !shape.undermined();
+            layers.clip_bands(height - shape.min_roof(), filled);
         }
         layers.liquid = natural
             .wet
@@ -3179,9 +3191,12 @@ impl AdventureGround {
 
     /// Whether a decoration's cell at `y` of the column of `profile` sits in its ground as a root.
     /// It does at or under its height, over [`ROOTS_FLOOR`] and within the deepest roots' depth of
-    /// the top. So a cell read alone finds it as the column does.
+    /// the top. So a cell read alone finds it as the column does. A void's air takes one too: what
+    /// grows on its floor ([`GrowthLevel::Cavern`]).
     fn roots(&self, profile: &Profile, y: i32) -> bool {
-        y > ROOTS_FLOOR && y <= profile.height && y > profile.height - self.sink
+        y > ROOTS_FLOOR
+            && y <= profile.height
+            && (y > profile.height - self.sink || profile.layers.band_air(y))
     }
 
     /// The air current at `(x, y, z)` over an updraft source of `placed`, where one rises there:
@@ -4178,6 +4193,16 @@ impl HarvestGround for AdventureGround {
                     floors: floors.len() as u32,
                 })
             }
+            Spot::CaveCeiling => {
+                let roof = |y: &i32| *y < profile.height && profile.layers.band_air(*y);
+                let highs = profile.layers.air_bands().map(|band| i32::from(band.high));
+                let mut roofs = highs.filter(roof);
+                roofs.next().filter(|_| !profile.bare).map(|y| Seat {
+                    y,
+                    cave: true,
+                    floors: 1,
+                })
+            }
         }
     }
 }
@@ -4277,3 +4302,5 @@ impl AdventureGround {
 mod sky_parity;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod topside_parity;

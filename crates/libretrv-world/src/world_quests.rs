@@ -9,6 +9,7 @@ use std::sync::LazyLock;
 
 use serde::Deserialize;
 
+use crate::mobs::MobRole;
 use crate::worlds::Biome;
 
 const WORLD_QUESTS_YAML: &str = include_str!("../../../data/world_quests.yaml");
@@ -90,6 +91,15 @@ pub struct Kill {
     /// Its chest's prefab, 0xC0 f14, where it is not its role's.
     #[serde(default)]
     pub chest: Option<String>,
+    /// Its chest at a world's level where that is another than `chest`.
+    #[serde(default)]
+    pub chest_at: BTreeMap<u8, String>,
+    /// The levels of the worlds whose dungeons draw it, every one's where it lists none.
+    #[serde(default)]
+    pub levels: Vec<u8>,
+    /// The role its boss's strength is, where it is not its dungeon's ([`MobRole::boss_of`]).
+    #[serde(default)]
+    pub strength: Option<MobRole>,
 }
 
 impl Kill {
@@ -99,6 +109,15 @@ impl Kill {
         let adds = self.adds.iter();
         adds.flat_map(|(mob, &n)| std::iter::repeat_n(format!("npc/{mob}"), n.into()))
             .collect()
+    }
+
+    /// Its chest's prefab in a world of `level`.
+    #[must_use]
+    pub fn chest(&self, level: u8) -> Option<&str> {
+        self.chest_at
+            .get(&level)
+            .or(self.chest.as_ref())
+            .map(String::as_str)
     }
 }
 
@@ -216,6 +235,14 @@ impl WorldQuests {
         self.kill_named(quest, live).is_some()
             || self.assault_named(quest, live).is_some()
             || self.swarm_named(quest).is_some()
+    }
+
+    /// Whether a dungeon of a world of `level` may draw the quest `quest`, its events `live`
+    /// ([`Kill::levels`]).
+    #[must_use]
+    pub fn drawn_at(&self, quest: &str, live: &[&str], level: u8) -> bool {
+        let kill = self.kill_named(quest, live);
+        kill.is_none_or(|kill| kill.levels.is_empty() || kill.levels.contains(&level))
     }
 
     /// The quests of the events `live`.

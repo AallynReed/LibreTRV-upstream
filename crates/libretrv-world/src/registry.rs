@@ -4447,7 +4447,23 @@ impl Registry {
         let mut events = paid;
         for (by, prop, (path, fell), looters) in chests {
             let at = fell.at;
-            events.extend(self.drop_each(world, &fell, &looters, now, "a dungeon chest's"));
+            let items = content
+                .data
+                .chest_loot_items(content.data.prop_prefab(prop));
+            if items.is_empty() {
+                events.extend(self.drop_each(world, &fell, &looters, now, "a dungeon chest's"));
+            }
+            // A chest that pays by loot items: one of them for each looter.
+            for &looter in looters.iter().filter(|_| !items.is_empty()) {
+                let item = crate::gear::Dice(self.dice.roll()).pick(items);
+                let item = item.and_then(|item| content.prefabs.get(item));
+                let fell = Fell {
+                    tags: item.map_or(&[][..], |item| &item.tags),
+                    loot: item.and_then(|item| item.loot),
+                    ..fell
+                };
+                events.extend(self.drop_each(world, &fell, &[looter], now, "a chest's item's"));
+            }
             events.extend(self.leave_brood(world, (&path, &fell), &looters, now));
             if let Some(role) = prop.chest_role() {
                 let biome = prop.chest_biome();

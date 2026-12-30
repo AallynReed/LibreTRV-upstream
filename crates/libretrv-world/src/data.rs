@@ -8,9 +8,11 @@
 //! (what a dungeon kit is, [`KitData`]).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
+use libretrv_content::dungeon::{Kit, KitEntry, KitError, KitLimits, load_lone, with_pieces};
 use libretrv_content::tables::{LootSpec, item_rarity};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -268,14 +270,42 @@ pub struct OutpostRow {
     /// stands in; empty, every zone of its biome.
     #[serde(default)]
     pub lists: Vec<String>,
+    /// The zone levels it stands at, lowest and highest; every level where none is given.
+    #[serde(default)]
+    pub levels: Option<[u8; 2]>,
+    /// The pieces of its folder that fill its blueprint's sockets.
+    #[serde(default)]
+    pub pieces: Vec<String>,
 }
 
 impl OutpostRow {
-    /// Whether it stands in a zone of the dungeon list `list` (`biome/gen/` or not).
+    /// Its kit's name: its blueprint's path, its pieces after it.
     #[must_use]
-    pub fn stands_in(&self, list: &str) -> bool {
+    pub fn name(&self) -> String {
+        let pieces = self.pieces.iter();
+        pieces.fold(self.kit.clone(), |name, piece| name + "+" + piece)
+    }
+
+    /// Reads its blueprint, its pieces joined, from the dungeon archive's `poi` folder at `root`.
+    pub fn read(&self, root: &Path, limits: &KitLimits) -> Result<Kit, KitError> {
+        let kit = load_lone(&root.join(format!("{}.blueprint", self.kit)), limits)?;
+        let piece = |piece: &String| KitEntry {
+            section: format!("outpost piece {piece}"),
+            blueprint: piece.clone(),
+            quantity: Some(1),
+            weight: 1.0,
+        };
+        let pieces: Vec<KitEntry> = self.pieces.iter().map(piece).collect();
+        Ok(with_pieces(kit, &pieces, limits))
+    }
+
+    /// Whether it stands in a zone of the dungeon list `list` (`biome/gen/` or not) at `level`.
+    #[must_use]
+    pub fn stands_in(&self, list: &str, level: ZoneLevel) -> bool {
         let list = list.strip_prefix(GEN_LISTS).unwrap_or(list);
-        self.lists.is_empty() || self.lists.iter().any(|own| own == list)
+        let levels = self.levels.unwrap_or([0, ZoneLevel::MAX.get()]);
+        (levels[0]..=levels[1]).contains(&level.get())
+            && (self.lists.is_empty() || self.lists.iter().any(|own| own == list))
     }
 }
 
@@ -429,6 +459,9 @@ pub struct MobTier {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RoleFactors {
+    /// The factor on what the prefab and `health_add` make of its health; 1 where the row gives none.
+    #[serde(default = "one")]
+    pub health: f64,
     /// Added to the prefab's health factor.
     pub health_add: f64,
     /// The stat 12 factor.
@@ -451,6 +484,8 @@ fn no_factor() -> f32 {
 pub struct MobRoles {
     pub normal: RoleFactors,
     pub wave: RoleFactors,
+    pub swarm: RoleFactors,
+    pub wave_boss: RoleFactors,
     pub mini_boss: RoleFactors,
     pub boss: RoleFactors,
     pub dungeon_boss: RoleFactors,
@@ -488,8 +523,35 @@ pub struct PrefabFactors {
     /// Whether it's a lesser boss: as a large dungeon's it takes `dungeon_boss_lesser`'s factors.
     #[serde(default)]
     pub lesser: bool,
+    /// What an effect it holds from its birth makes of it, by the zone level it holds at.
+    #[serde(default)]
+    pub buffs: BTreeMap<u8, LevelBuff>,
     /// Where the values come from.
     pub source: String,
+}
+
+/// An effect's stat modifiers on the mob that holds it (a [`PrefabFactors`]' `buffs`).
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LevelBuff {
+    /// The factor on its health.
+    #[serde(default = "one")]
+    pub health: f64,
+    /// The factor on its stat 12.
+    #[serde(default = "one_f32")]
+    pub damage: f32,
+    /// What it adds to its Dark.
+    #[serde(default)]
+    pub dark: f32,
+}
+
+impl LevelBuff {
+    /// No effect.
+    pub const NONE: Self = Self {
+        health: 1.0,
+        damage: 1.0,
+        dark: 0.0,
+    };
 }
 
 impl PrefabFactors {
@@ -803,6 +865,8 @@ impl MobTiers {
         let roles = [
             ("normal", &roles.normal),
             ("wave", &roles.wave),
+            ("swarm", &roles.swarm),
+            ("wave_boss", &roles.wave_boss),
             ("mini_boss", &roles.mini_boss),
             ("boss", &roles.boss),
             ("dungeon_boss", &roles.dungeon_boss),
@@ -813,7 +877,9 @@ impl MobTiers {
             ("boss_minion", &roles.boss_minion),
         ];
         for (name, role) in roles {
-            if !from_zero(role.health_add) || !above(role.damage.into()) {
+            if ![role.health, role.damage.into()].into_iter().all(above)
+                || !from_zero(role.health_add)
+            {
                 return Err(fault(format!("roles.{name}: a number out of range")));
             }
         }
@@ -823,7 +889,9 @@ impl MobTiers {
                     "prefabs row {at}: not one of prefab and host"
                 )));
             }
-            if !above(row.health) || !above(row.damage.into()) {
+            let buffs = row.buffs.values();
+            let buffs = buffs.flat_map(|buff| [buff.health, buff.damage.into()]);
+            if !buffs.chain([row.health, row.damage.into()]).all(above) {
                 return Err(fault(format!("prefabs row {at}: a factor not above 0")));
             }
         }
@@ -1721,6 +1789,9 @@ struct Chests {
     large: String,
     #[serde(default)]
     own: Vec<String>,
+    /// The loot items a chest of `own` with no loot itself pays by ([`Data::chest_loot_items`]).
+    #[serde(default)]
+    loot_items: BTreeMap<String, Vec<String>>,
 }
 
 /// data/loot.yaml: what loot gives.
@@ -2989,6 +3060,13 @@ impl Data {
         &self.props.chests.own
     }
 
+    /// The loot items one of which each looter of the chest `prefab` gets the loot of, in place of
+    /// the chest's own (biomes.yaml's `props.chests.loot_items`); none for a chest that pays itself.
+    #[must_use]
+    pub fn chest_loot_items(&self, prefab: &str) -> &[String] {
+        (self.props.chests.loot_items.get(prefab)).map_or(&[], Vec::as_slice)
+    }
+
     /// The prefab of every dungeon prop biomes.yaml names, which the world reads for its tags, its
     /// hits and its body.
     pub fn prop_prefabs(&self) -> impl Iterator<Item = &String> {
@@ -3011,6 +3089,7 @@ impl Data {
             recipe,
             large,
             own,
+            loot_items,
         } = chests;
         let props = [
             lair,
@@ -3026,7 +3105,7 @@ impl Data {
             prism,
             vault,
         ];
-        props.into_iter().chain(own)
+        (props.into_iter().chain(own)).chain(loot_items.values().flatten())
     }
 }
 

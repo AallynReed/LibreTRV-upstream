@@ -26,6 +26,10 @@ pub const RESOURCE_KIND: u16 = 63;
 /// The garden plants' block kind, the wild ones' too (`prefabs/blocks/gardening`).
 pub const WILD_KIND: u16 = 64;
 
+/// The particle blocks' kind (`prefabs/blocks/particles`): the motes of dust and fog that lie on
+/// Geode Topside.
+pub const MOTE_KIND: u16 = 107;
+
 /// A wild plant's cell holds state 2, ready, from bit 16 (the states are in
 /// crate::garden).
 const READY_STATE: u32 = 2 << 16;
@@ -57,6 +61,8 @@ pub enum Spot {
     Canopy,
     /// On a cave's covered floor.
     CaveFloor,
+    /// Under the roof of a cavern under a shell (a level run's void band).
+    CaveCeiling,
     /// At the sea's top cell over water.
     Sea,
 }
@@ -66,6 +72,8 @@ pub enum Spot {
 pub enum Form {
     /// A resource plant (kind 63), broken for its plants.binfab tag's loot.
     Resource,
+    /// A particle block (kind 107), which nobody breaks for anything.
+    Mote,
     /// A wild plant (kind 64), harvested once through its interactive.
     Wild {
         /// Its cell's value.
@@ -251,6 +259,7 @@ impl HarvestTable {
         for (path, row) in file.plants {
             let form = match (row.kind, row.entity, row.interactive, row.tag) {
                 (Some(RESOURCE_KIND), false, None, None) => Form::Resource,
+                (Some(MOTE_KIND), false, None, None) => Form::Mote,
                 (Some(WILD_KIND), false, Some(interactive), Some(tag)) => Form::Wild {
                     value: row.value & 0xFFFF,
                     interactive,
@@ -259,7 +268,7 @@ impl HarvestTable {
                 (None, true, None, None) => Form::Entity { live: row.live },
                 _ => {
                     return Err(format!(
-                        "plants.{path}: kind 63, kind 64 with its interactive and tag, or an entity"
+                        "plants.{path}: kind 63 or 107, kind 64 with its interactive and tag, or an entity"
                     ));
                 }
             };
@@ -296,11 +305,13 @@ impl HarvestTable {
             {
                 return Err(fault("rates of 0 or more and a plant at least"));
             }
-            let spacing = row.spacing.unwrap_or(if row.place == Spot::CaveFloor {
-                0.0
-            } else {
-                SPACING
-            });
+            let spacing = row.spacing.unwrap_or(
+                if matches!(row.place, Spot::CaveFloor | Spot::CaveCeiling) {
+                    0.0
+                } else {
+                    SPACING
+                },
+            );
             if !(0.0..=super::spaced::MOST_SPACING).contains(&spacing) {
                 return Err(fault("a spacing of 0 to 64"));
             }
@@ -424,6 +435,7 @@ impl Grown {
         };
         let (kind, data) = match &self.plant.form {
             Form::Resource => (RESOURCE_KIND, turn),
+            Form::Mote => (MOTE_KIND, 0),
             Form::Wild { value, .. } => (WILD_KIND, READY_STATE | value | turn),
             Form::Entity { .. } => return None,
         };
@@ -434,7 +446,7 @@ impl Grown {
     #[must_use]
     pub fn body(&self) -> Option<Vec<u8>> {
         match &self.plant.form {
-            Form::Resource => Some(super::decorations::prefab_body(&self.plant.path)),
+            Form::Resource | Form::Mote => Some(super::decorations::prefab_body(&self.plant.path)),
             Form::Wild {
                 interactive, tag, ..
             } => Some(wild_body(
@@ -453,7 +465,7 @@ impl Grown {
     #[must_use]
     pub fn object(&self) -> Option<HarvestObject> {
         let (path, rotation) = match &self.plant.form {
-            Form::Resource => return None,
+            Form::Resource | Form::Mote => return None,
             Form::Wild { interactive, .. } => (interactive.clone(), (6 - (self.turn & 3)) % 4),
             Form::Entity { .. } => (self.plant.path.clone(), self.turn & 3),
         };
@@ -628,7 +640,7 @@ impl HarvestField {
         let salt = mix(self.seed ^ super::salt_of(&layer.name));
         let most = ground.most_rate(layer);
         let per = match layer.place {
-            Spot::CaveFloor => 1_000.0 / f64::from(FLOORS),
+            Spot::CaveFloor | Spot::CaveCeiling => 1_000.0 / f64::from(FLOORS),
             _ => 10_000.0,
         };
         let spaced = Spaced::new(salt, most / per / layer.per_candidate, layer.spacing);

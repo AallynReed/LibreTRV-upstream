@@ -2142,11 +2142,14 @@ mod tests {
         let minions = content.prefabs.reach_mob(titans.iter().copied()).borne;
         let titans: Vec<&str> = (titans.into_iter())
             .chain(minions.iter().map(|minion| minion.path.as_str()))
-            // The Rampages' bosses have bodies of their own too.
+            // The Rampages' bosses and Geode Topside's leviathans have bodies of their own too.
             .chain([
                 "npc/rampage/prophet_kikaiju",
                 "npc/rampage/luna_cassandra",
                 "npc/rampage/pinatagod_trojan",
+                "npc/worldboss/jellyfish",
+                "npc/worldboss/lobster",
+                "npc/worldboss/manta",
             ])
             // As have the five-star dungeons'.
             .chain([

@@ -70,6 +70,17 @@ lairchest:
   - {biomes: &isles [pirate, flood_isletreasure], items: {item/crafting/seashell: [3, 3]}}
   - {biomes: &fae_lands [fae, flood_fae], chance: 67, items: {item/crafting/faeriedust: [1, 1]}}
   - &luminopolis {biomes: [neoncity], chance: 22, items: {item/lootbox/update/luminopolis_bonus_materials: [1, 1]}}
+  # Geode Topside's, by 772 shares: more Delve Key Fragments with each level, 7 or 8 in all at Uber 12, and Crystal gear
+  # (102 of 338 at 11, 47 of 141 at 12 to 14, 119 of 296 at 15).
+  - {biomes: &topside [geode_vug_cerise_sandsea, geode_vug_weathered_wastelands, geode_vug_hollow_dunes, geode_vug_worldboss],
+     zones: [11, 11], items: {item/crafting/delvekey_01_fragment: [1, 1]}}
+  - {biomes: *topside, zones: [12, 12], items: {item/crafting/delvekey_01_fragment: [2, 2]}}
+  - {biomes: *topside, zones: [13, 13], items: {item/crafting/delvekey_01_fragment: [3, 3]}}   # 6 shares
+  - {biomes: *topside, zones: [14, 14], items: {item/crafting/delvekey_01_fragment: [4, 4]}}   # 9 shares
+  - {biomes: *topside, zones: [15, 15], items: {item/crafting/delvekey_01_fragment: [4, 5]}}
+  - {biomes: *topside, zones: [11, 11], chance: 30, crystal: {Crystal1: 101, Crystal2: 1}}
+  - {biomes: *topside, zones: [12, 14], chance: 34, crystal: {Crystal1: 45, Crystal2: 2}}
+  - {biomes: *topside, zones: [15, 15], chance: 41, crystal: {Crystal1: 107, Crystal2: 11, Crystal3: 1}}
 dungeonchest:
   - {zones: [4, 4], chance: 75, items: {item/lootbox/gearcrafting: [1, 1]}}
   - {zones: [5, 6], items: {item/lootbox/gearcrafting: [1, 2]}, odds: [58, 18]}
@@ -94,6 +105,10 @@ dungeonchest:
   - {biomes: *isles, items: {item/crafting/seashell: [10, 10]}}
   - {biomes: *fae_lands, chance: 67, items: {item/crafting/faeriedust: [1, 1]}}
   - *luminopolis
+  # Geode Topside's: 9 to 13 fragments in all below Uber 12 (56 shares), 13 or 14 there (11), Crystal gear in 28 of 65.
+  - {biomes: *topside, zones: [11, 14], items: {item/crafting/delvekey_01_fragment: [2, 3]}}
+  - {biomes: *topside, zones: [15, 15], items: {item/crafting/delvekey_01_fragment: [5, 5]}}
+  - {biomes: *topside, zones: [11, 15], chance: 43, crystal: {Crystal1: 27, Crystal2: 2}}
 # A large chest's beside dungeonchest (0xD4: chest_quest_standard_large, the egg chests and the Snowfest chest
 # carry largechest).
 largechest:
@@ -237,6 +252,7 @@ bindingdarkness: [{per_unit: 1, items: {item/crafting/bindingdarkness: [1, 1]}}]
 krampustrophy: [{chance: 62.5, items: {item/consumable/happiness: [1, 2]}}]
 moray_mana_water_trophy: [{items: {item/currency/mysticism/trovian_mana_water: [2, 2]}}]
 diatryma_mana_air_trophy: [{items: {item/currency/mysticism/trovian_mana_air: [2, 8]}}]
+crab_mana_opal_trophy: [{chance: 4, items: {item/currency/mysticism/trovian_mana_opal: [1, 1]}}]   # Seen: Geode Topside, 9 cubes beside some 230 kills
 beeniebot_mana_trophy: [{items: {item/currency/mysticism/wild_trovian_mana: [7, 7]}}]
 # A world boss's beside its lairchest (the tags spawn_layers.yaml's promotion adds; the dragons' prefabs carry them
 # too): Mana Maximizers in every world, seen in 188 kills from level 4 on and 2 below. Its pieces and its factor are
