@@ -202,8 +202,8 @@ pub(crate) use progression::{
 };
 pub use quests::{
     ASSAULT_SHAPE, Assaulted, HEART_QUEST_SHAPE, QUEST_COMPLETE_LINE, WORLD_QUESTS, heart_change,
-    heart_spawn, invasion_change, kill_end, kill_shape, kill_spawn, prism_lifetime, quest_change,
-    quest_spawn, world_quests_done,
+    heart_spawn, invasion_change, kill_end, kill_shape, kill_spawn, master_quest_spawn,
+    prism_lifetime, quest_change, quest_spawn, world_master_quest, world_quests_done,
 };
 pub(crate) use rampages::{RAMPAGE_SERVICE, rampage_entity, will_spawn_rampage};
 pub(crate) use social::{
