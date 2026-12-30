@@ -46,6 +46,10 @@ pub(crate) const MARKS: [(u64, &str); 12] = [
 /// player disconnections" (the line, the lock).
 pub(crate) const LOCK_AT: u64 = 60;
 
+/// How long trvd goes on after a SIGTERM, for the players it tells of the restart
+/// ([`crate::RestartNotice`]).
+pub(crate) const RESTART_HOLD: Duration = Duration::from_secs(5);
+
 /// The exit status of a stop an admin asked to be a restart (`server.shutdown` with `restart`):
 /// EX_TEMPFAIL, not 0, so that systemd's `Restart=on-failure` starts trvd again.
 pub const EXIT_RESTART: u8 = 75;
@@ -392,6 +396,21 @@ pub(crate) fn schedule_shutdown(shared: &Arc<Shared>, seconds: u64, restart: boo
         info!(restart, "the countdown is over; trvd stops");
         shared.moderation.stop.cancel();
     });
+}
+
+/// Locks logins, tells the players that the server restarts in [`RESTART_HOLD`] and lets that pass;
+/// with nobody on there is nothing to wait for.
+pub(crate) async fn hold_for_restart(shared: &Shared) {
+    shared.moderation.closing.store(true, Ordering::Relaxed);
+    let seconds = RESTART_HOLD.as_secs();
+    let text = format!("The server restarts in {}.", spell_seconds(seconds));
+    let told = announce(shared, None, |session| {
+        protocol::system_line(session.id, &text)
+    });
+    if told > 0 {
+        info!(told, seconds, "the players know of the restart");
+        tokio::time::sleep(RESTART_HOLD).await;
+    }
 }
 
 /// Calls the countdown off: its lock is lifted and the players are told; `false` when

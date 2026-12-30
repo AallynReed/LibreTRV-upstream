@@ -2677,7 +2677,31 @@ impl std::fmt::Debug for RunningServer {
     }
 }
 
+/// Tells the players of a restart ([`RunningServer::restart_notice`]).
+#[derive(Clone)]
+pub struct RestartNotice(Arc<Shared>);
+
+impl std::fmt::Debug for RestartNotice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RestartNotice").finish_non_exhaustive()
+    }
+}
+
+impl RestartNotice {
+    /// Announces the restart in the chat, lets nobody else log in and completes 5 seconds later, or
+    /// at once with nobody on. trvd runs on meanwhile.
+    pub async fn give(self) {
+        crate::moderation::hold_for_restart(&self.0).await;
+    }
+}
+
 impl RunningServer {
+    /// The notice that a stop by SIGTERM gives before [`RunningServer::run_until`]'s signal.
+    #[must_use]
+    pub fn restart_notice(&self) -> RestartNotice {
+        RestartNotice(Arc::clone(&self.shared))
+    }
+
     /// Set once trvd stopped at the end of an admin's countdown that asked for a restart
     /// (`server.shutdown` with `restart`): `main` then exits with
     /// [`EXIT_RESTART`](crate::moderation::EXIT_RESTART).

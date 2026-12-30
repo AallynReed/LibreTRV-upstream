@@ -331,6 +331,37 @@ async fn countdown_locks_and_backs_up() {
     assert!(restart.load(std::sync::atomic::Ordering::Relaxed));
 }
 
+/// A stop by SIGTERM tells the players first and goes on for 5 seconds, in which nobody logs in. With
+/// nobody on it doesn't wait.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn players_hear_of_a_restart() {
+    let mut harness = Harness::start().await;
+    let empty = std::time::Instant::now();
+    harness.server().restart_notice().give().await;
+    assert!(empty.elapsed().as_secs() < 2, "{:?}", empty.elapsed());
+    let server = harness.take_server();
+    drop(server);
+
+    let mut harness = Harness::start().await;
+    harness.allow_and_skip(ALPHA, "Alpha").await;
+    let mut a = enter(&harness, ALPHA, "a@example.invalid", 1).await;
+    let mut admin = harness.admin().await;
+    let server = harness.take_server();
+    let notice = server.restart_notice();
+    let asked = std::time::Instant::now();
+    let stopped = tokio::spawn(server.run_until(notice.give()));
+    assert_eq!(
+        expect_system_line(&mut a.as_conn).await,
+        "The server restarts in 5 seconds."
+    );
+    let state: ServerState = admin.call_as(&Request::ServerState).await.unwrap();
+    assert!(state.locked);
+    drop(admin);
+    let stopped = tokio::time::timeout(TIMEOUT, stopped).await;
+    assert!(matches!(stopped, Ok(Ok(Ok(())))));
+    assert!(asked.elapsed().as_secs() >= 5, "{:?}", asked.elapsed());
+}
+
 /// A moderator, on the moderator socket or in chat, mutes, notes and kicks but may not grant
 /// items, announce or deny addresses. The record keeps the note and the alt link. An admin's
 /// address ban logs a player off and refuses its address until lifted.
