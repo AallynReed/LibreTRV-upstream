@@ -11,7 +11,9 @@ use clap::Parser;
 use libretrvd::cli::{AuthCommand, Cli, ClientCommand, Command};
 use libretrvd::client_release;
 use libretrvd::notify::StartGrace;
-use libretrvd::{Config, Notifier, ServerBuilder, SystemdNotifier, logging, startup};
+use libretrvd::{
+    Config, Notifier, RestartNotice, ServerBuilder, SystemdNotifier, logging, startup,
+};
 use tracing::{error, info, warn};
 
 /// Configuration or command-line problem.
@@ -200,7 +202,8 @@ fn run(cli: &Cli) -> ExitCode {
         let server = builder.start().await?;
         drop(grace);
         let restart = server.restart_flag();
-        let stopped = server.run_until(shutdown_signal()).await;
+        let notice = server.restart_notice();
+        let stopped = server.run_until(stop_asked(notice)).await;
         Ok::<_, libretrvd::StartError>(stopped.map(|()| restart.load(Ordering::Relaxed)))
     });
     match outcome {
@@ -220,13 +223,36 @@ fn run(cli: &Cli) -> ExitCode {
     }
 }
 
+/// Completes at SIGINT, or once the players know of the restart after a SIGTERM; a second signal
+/// doesn't wait for that.
+async fn stop_asked(notice: RestartNotice) {
+    if shutdown_signal().await == Stop::Terminated {
+        tokio::select! {
+            () = notice.give() => {}
+            _ = shutdown_signal() => {}
+        }
+    }
+}
+
+/// How trvd was asked to stop.
+#[derive(Debug, PartialEq, Eq)]
+enum Stop {
+    /// By SIGTERM, as a service manager does.
+    Terminated,
+    /// By SIGINT, a Ctrl-C at its terminal.
+    Interrupted,
+}
+
 /// Completes at SIGTERM or SIGINT.
-async fn shutdown_signal() {
+async fn shutdown_signal() -> Stop {
     use tokio::signal::unix::{SignalKind, signal};
     match signal(SignalKind::terminate()) {
         Ok(mut terminate) => {
             tokio::select! {
-                _ = terminate.recv() => info!("SIGTERM received"),
+                _ = terminate.recv() => {
+                    info!("SIGTERM received");
+                    return Stop::Terminated;
+                }
                 result = tokio::signal::ctrl_c() => match result {
                     Ok(()) => info!("SIGINT received"),
                     Err(error) => error!(%error, "cannot wait for SIGINT"),
@@ -241,4 +267,5 @@ async fn shutdown_signal() {
             }
         }
     }
+    Stop::Interrupted
 }

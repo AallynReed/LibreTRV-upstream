@@ -60,8 +60,8 @@ pub use moderation::{BackupPlan, EXIT_RESTART};
 pub use net::canonical_ip;
 pub use notify::{NoopNotifier, Notification, Notifier, RecordingNotifier, SystemdNotifier};
 pub use server::{
-    Budget, BudgetPeriod, ChatLimits, GeodeHub, Limits, RunError, RunningServer, ServerBuilder,
-    StartError, Timeouts, WorldEndpoint,
+    Budget, BudgetPeriod, ChatLimits, GeodeHub, Limits, RestartNotice, RunError, RunningServer,
+    ServerBuilder, StartError, Timeouts, WorldEndpoint,
 };
 pub use world::classes::{ClassNumbering, ClassNumberingError};
 pub use world::columns::{
