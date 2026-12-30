@@ -19,7 +19,7 @@ use crate::cooldowns::SwitchItem;
 use crate::effects::{Heard, Outcome, SpawnRequest, Via};
 use crate::energy::{EnergyRule, Spend};
 use crate::events::{EntityId, Outgoing, SessionId, WorldEvent};
-use crate::geom::Position;
+use crate::geom::{BlockPos, Position};
 use crate::instance::{Instance, Player};
 use crate::inventory::QuickSlotMode;
 use crate::mobs::leap::{CHARGE_LABEL, NO_JUMP};
@@ -513,6 +513,8 @@ pub struct Flight {
     pub last: f32,
     /// What its path hit hit, each once a use.
     pub hit: BTreeSet<EntityId>,
+    /// The blocks it met, as long.
+    pub worn: BTreeSet<BlockPos>,
 }
 
 /// A leap's flight ([`RunningKind::Leap`]; `FUN_14075a930`, `FUN_14075d820`).
@@ -2290,6 +2292,7 @@ impl Player {
             at,
             last: squared(at, to) + RUSH_SLACK,
             hit: BTreeSet::new(),
+            worn: BTreeSet::new(),
         };
         if let Some(Running {
             kind: RunningKind::Rush { flight: flies, .. },
@@ -3675,7 +3678,8 @@ impl Instance {
         let mut events = Vec::new();
         if by == Fly::Moved {
             let way = (flight.at, at);
-            events = sim.rush_path(&blocks, owner, rush, way, &mut flight.hit, now);
+            let met = (&mut flight.hit, &mut flight.worn);
+            events = sim.rush_path(&blocks, owner, rush, way, met, now);
             (flight.at, flight.last) = (at, d2);
         }
         let running = self
@@ -3865,9 +3869,9 @@ impl Instance {
         bar: Vec<String>,
         (now, switch, cools): (Instant, bool, bool),
     ) -> Vec<Outgoing> {
-        // A 0x9A asks for its familiar; only a 0x12A's item and the class's own are kept.
+        // Each 0x9A asks for its familiar; only a 0x12A's item and the class's own are kept.
         let content = self.content();
-        let familiar = familiar_of(&content.abilities, &worn);
+        let familiars = familiars_of(&content.abilities, &worn);
         worn.retain(|(item, path)| {
             let ability = content.abilities.get(path);
             ability.is_some_and(|ability| ability.worn_effects().is_some())
@@ -3880,7 +3884,7 @@ impl Instance {
             return Vec::new();
         };
         player.bar = bar;
-        player.familiar.wanted = familiar;
+        player.familiars.wanted = familiars;
         let mut was = std::mem::take(&mut player.worn);
         let mut new = Vec::new();
         for (item, path) in worn {
@@ -4391,16 +4395,14 @@ impl Registry {
     }
 }
 
-/// The slot type and the NPC prefab of the first of `worn` that asks for a familiar, a 0x9A's
+/// The slot type and the NPC prefab of each of `worn` that asks for a familiar, a 0x9A's
 /// ([`Registry::wear`]).
-pub(crate) fn familiar_of(
-    abilities: &AbilityUses,
-    worn: &[(u64, String)],
-) -> Option<(i64, String)> {
-    worn.iter().find_map(|(_, path)| {
+pub(crate) fn familiars_of(abilities: &AbilityUses, worn: &[(u64, String)]) -> Vec<(i64, String)> {
+    let asked = worn.iter().filter_map(|(_, path)| {
         let ability = abilities.get(path)?;
         Some((ability.slot_type?, ability.familiar.clone()?))
-    })
+    });
+    asked.collect()
 }
 
 /// An ability's own cooldown as a class switch starts it, by its use kind
