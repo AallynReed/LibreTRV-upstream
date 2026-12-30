@@ -7365,7 +7365,7 @@ struct Fell<'a> {
 }
 
 /// The biome of the block `pos` of `instance`, an adventure world's or the Sky Realm's.
-fn biome_of(instance: &Instance, pos: BlockPos) -> Option<crate::worlds::Biome> {
+pub(crate) fn biome_of(instance: &Instance, pos: BlockPos) -> Option<crate::worlds::Biome> {
     let ground = instance.adventure_ground()?;
     let zone = ground.zone_at(pos.x, pos.z)?;
     Some(ground.recipe().zones[zone].biome)

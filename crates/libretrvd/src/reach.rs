@@ -35,6 +35,7 @@ pub(crate) fn on(switch: Switch, config: &Config) -> bool {
         Switch::Drowned => config.world.drowned,
         Switch::Skylands => config.world.skylands,
         Switch::Topside => config.world.topside,
+        Switch::Igneous => config.world.igneous,
     }
 }
 

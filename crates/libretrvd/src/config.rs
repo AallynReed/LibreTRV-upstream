@@ -674,6 +674,11 @@ pub struct WorldConfig {
     /// refused. Its lairs, dungeons and landing pads come from `dungeon_archive`.
     #[serde(default)]
     pub topside: bool,
+    /// Whether the atlas's Igneous Islands items (levels 10 to 15) and its placed portals lead into
+    /// the Igneous Islands (data/adventure2/igneous.yaml): off, the default, their joins are refused.
+    /// Its Larges come from `dungeons`, its lairs and pads from `dungeon_archive`.
+    #[serde(default)]
+    pub igneous: bool,
     /// Whether Battle Block takes lethal hits and its Battery sells ([`libretrv_world::battle_block`]);
     /// off by default.
     #[serde(default)]
@@ -2444,6 +2449,7 @@ world:
             "the gem worlds served"
         );
         assert!(!config.world.topside, "Geode Topside only where asked for");
+        assert!(!config.world.igneous, "the Igneous Islands only on request");
     }
 
     #[test]

@@ -170,6 +170,8 @@ pub struct Options {
     pub skylands: bool,
     /// Geode Topside's switch (`world.topside`); off by default.
     pub topside: bool,
+    /// The Igneous Islands' switch (`world.igneous`); off by default.
+    pub igneous: bool,
     /// The caves' kits, as the dungeon archive gives them; none by default.
     pub cave_kits: Option<Arc<libretrv_world::geode::ground::CaveKits>>,
     /// Who may log in and how; Glyph tickets when `None`.
@@ -215,6 +217,7 @@ impl Default for Options {
             drowned: false,
             skylands: false,
             topside: false,
+            igneous: false,
             cave_kits: None,
             auth: None,
             minigame_archive: None,
@@ -251,6 +254,7 @@ struct Settings {
     drowned: bool,
     skylands: bool,
     topside: bool,
+    igneous: bool,
     cave_kits: Option<Arc<libretrv_world::geode::ground::CaveKits>>,
     auth: Option<libretrvd::AuthSettings>,
     minigame_archive: Option<PathBuf>,
@@ -341,6 +345,7 @@ impl Harness {
                 drowned: options.drowned,
                 skylands: options.skylands,
                 topside: options.topside,
+                igneous: options.igneous,
                 cave_kits: options.cave_kits,
                 auth: options.auth,
                 minigame_archive: options.minigame_archive,
@@ -422,7 +427,8 @@ impl Harness {
             .everdark(settings.everdark)
             .drowned(settings.drowned)
             .skylands(settings.skylands)
-            .topside(settings.topside);
+            .topside(settings.topside)
+            .igneous(settings.igneous);
         if let Some(kits) = &settings.cave_kits {
             builder = builder.cave_kits(Arc::clone(kits));
         }

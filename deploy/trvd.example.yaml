@@ -265,6 +265,10 @@ world:
   # Geode Topside behind the atlas's geode11 items (levels 11 to 15) and the geode hub's portal: off by default. Its
   # lairs, dungeons and landing pads come from dungeon_archive (its geode folder).
   # topside: false
+  # The Igneous Islands behind the atlas's levels 10 to 15 and its placed rank portals: off, the
+  # default. Its Larges come from dungeons, its lairs, ships and start ship from dungeon_archive;
+  # without them its ground stands bare.
+  # igneous: false
   # Battle Block: bought at the Battle Block Battery, each one takes a blow that would have killed. Off by default.
   # battle_block: false
 

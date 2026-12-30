@@ -226,6 +226,8 @@ pub const BIOME_WORDS: &[(&str, &str)] = &[
     ),
     ("geode_vug_hollow_dunes", "geode_vug_hollow_dunes"),
     ("geode_vug_worldboss", "geode_vug_worldboss"),
+    ("flood_dragon", "flood_dragon"),
+    ("flood_ocean_lava_02", "flood_ocean_lava_02"),
 ];
 
 /// The family word of the official biome path `path` ([`BIOME_WORDS`], the longest prefix of its
@@ -370,11 +372,22 @@ pub enum Biome {
     /// Geode Topside's one hex of the leviathans, `biome/geode_vug_worldboss`.
     #[serde(rename = "geode_vug_worldboss")]
     VugWorldBoss,
+    /// The Igneous Islands' open lava, `flood_ocean_lava_01` there as at the Everdark's edge, whose
+    /// path stays [`Biome::ShadowLava`]'s: its file names this biome (its start and its Lava Empty
+    /// zones; data/adventure2/igneous.yaml).
+    #[serde(rename = "flood_lava")]
+    LavaSea,
+    /// The Igneous Islands' land, the Lava Flows, `flood_dragon_01`.
+    #[serde(rename = "flood_dragon")]
+    LavaFlows,
+    /// The Igneous Islands' edge, the Habanero Sea, `flood_ocean_lava_02`.
+    #[serde(rename = "flood_ocean_lava_02")]
+    LavaEdge,
 }
 
 impl Biome {
     /// Every biome.
-    pub const ALL: [Self; 41] = [
+    pub const ALL: [Self; 44] = [
         Self::Sea,
         Self::Highlands,
         Self::Peaceful,
@@ -416,6 +429,9 @@ impl Biome {
         Self::VugWeathered,
         Self::VugHollow,
         Self::VugWorldBoss,
+        Self::LavaSea,
+        Self::LavaFlows,
+        Self::LavaEdge,
     ];
 
     /// The Shores of the Everdark's biomes, which only its file holds ([`adventure2`]).
@@ -443,6 +459,9 @@ impl Biome {
         Self::FloodRegret,
     ];
 
+    /// The Igneous Islands' biomes, which only its file holds ([`adventure2`]).
+    pub const IGNEOUS: [Self; 3] = [Self::LavaSea, Self::LavaFlows, Self::LavaEdge];
+
     /// The Cursed Skylands' biomes, which only its file holds ([`adventure2`]), and the Sky
     /// Realm's two its Radiant Ruins zones name.
     pub const SKYLANDS: [Self; 9] = [
@@ -468,12 +487,14 @@ impl Biome {
     ];
 
     /// Whether only an adventure2 file holds it ([`Biome::EVERDARK`], [`Biome::DROWNED`],
-    /// [`Biome::TOPSIDE`], the Skylands' own): its zones show their file's looks and stand on their file's ground.
+    /// [`Biome::TOPSIDE`], [`Biome::IGNEOUS`], the Skylands' own): its zones show their file's looks
+    /// and stand on their file's ground.
     #[must_use]
     pub fn is_adventure2(self) -> bool {
         Self::EVERDARK.contains(&self)
             || Self::DROWNED.contains(&self)
             || Self::TOPSIDE.contains(&self)
+            || Self::IGNEOUS.contains(&self)
             || Self::SKYLANDS.contains(&self) && !self.is_sky()
     }
 
@@ -532,6 +553,9 @@ impl Biome {
             Self::VugWeathered => "geode_vug_weathered_wastelands",
             Self::VugHollow => "geode_vug_hollow_dunes",
             Self::VugWorldBoss => "geode_vug_worldboss",
+            Self::LavaSea => "flood_lava",
+            Self::LavaFlows => "flood_dragon",
+            Self::LavaEdge => "flood_ocean_lava_02",
         }
     }
 

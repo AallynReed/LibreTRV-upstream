@@ -130,17 +130,21 @@ pub enum Switch {
     /// `world.topside`: Geode Topside and its landing pads.
     #[serde(rename = "world.topside")]
     Topside,
+    /// `world.igneous`: the Igneous Islands, their spawn pad and their outposts.
+    #[serde(rename = "world.igneous")]
+    Igneous,
 }
 
 impl Switch {
     /// Every switch.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::GeodeHub,
         Self::Dungeons,
         Self::Everdark,
         Self::Drowned,
         Self::Skylands,
         Self::Topside,
+        Self::Igneous,
     ];
 
     /// Its config key.
@@ -153,6 +157,7 @@ impl Switch {
             Self::Drowned => "world.drowned",
             Self::Skylands => "world.skylands",
             Self::Topside => "world.topside",
+            Self::Igneous => "world.igneous",
         }
     }
 }

@@ -184,6 +184,7 @@ fn run(cli: &Cli) -> ExitCode {
             .drowned(config.world.drowned)
             .skylands(config.world.skylands)
             .topside(config.world.topside)
+            .igneous(config.world.igneous)
             .battle_block(config.world.battle_block);
         if let Some(kits) = prepared.cave_kits {
             builder = builder.cave_kits(kits);

@@ -94,6 +94,7 @@ dungeonchest:
   - {zones: [4, 15], coloured: true, gem_box: [1, 1]}
   - {zones: [4, 15], table: LootTable_World_Curselands, gem_box: [1, 1]}
   - {zones: [4, 15], table: LootTable_World_Drowned, gem_box: [1, 1]}
+  - {zones: [4, 15], table: LootTable_World_Igneous, gem_box: [1, 1]}
   - {zones: [4, 15], coloured: true, per_unit: 7, generic: true, gem_box: [1, 1]}
   # Uber 12, as the lairs': 32 shares in coloured worlds; 7, and 15 of the Surfaced Depths Caches, in Long Shade.
   - {zones: [15, 15], coloured: true, items: {item/crafting/runekeyfragment: [3, 9]}, step: 2, odds: [10, 11, 7, 4]}
@@ -253,6 +254,7 @@ krampustrophy: [{chance: 62.5, items: {item/consumable/happiness: [1, 2]}}]
 moray_mana_water_trophy: [{items: {item/currency/mysticism/trovian_mana_water: [2, 2]}}]
 diatryma_mana_air_trophy: [{items: {item/currency/mysticism/trovian_mana_air: [2, 8]}}]
 crab_mana_opal_trophy: [{chance: 4, items: {item/currency/mysticism/trovian_mana_opal: [1, 1]}}]   # Seen: Geode Topside, 9 cubes beside some 230 kills
+iguana_mana_fire_trophy: [{items: {item/currency/mysticism/trovian_mana_fire: [2, 10]}}]   # The Igneous Islands': seen 7 kills at level 15, 2 to 10, 6.3 in the mean, December 2026
 beeniebot_mana_trophy: [{items: {item/currency/mysticism/wild_trovian_mana: [7, 7]}}]
 # A world boss's beside its lairchest (the tags spawn_layers.yaml's promotion adds; the dragons' prefabs carry them
 # too): Mana Maximizers in every world, seen in 188 kills from level 4 on and 2 below. Its pieces and its factor are
