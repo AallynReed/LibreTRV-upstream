@@ -202,9 +202,14 @@ impl Registry {
         let now = self.wall_ms(Instant::now());
         let add = |inventory: &mut Inventory| {
             let mut update = InventoryUpdate::default();
-            if let Some(size) = room.bags {
-                update.merge(inventory.grow(ContainerKind::Adventure, size));
-                update.merge(inventory.grow(ContainerKind::Geode, size));
+            for kind in [
+                ContainerKind::Adventure,
+                ContainerKind::Build,
+                ContainerKind::Geode,
+            ] {
+                if let Some(size) = room.bags {
+                    update.merge(inventory.grow(kind, size));
+                }
             }
             for chest in room.chests {
                 update.merge(inventory.open_chest(*chest));
