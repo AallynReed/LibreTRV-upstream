@@ -1084,6 +1084,7 @@ impl Instance {
             }
         }
         let (name, stood) = (run.row.quest.clone(), std::mem::take(&mut run.stood));
+        let (land, level) = (run.master.land, run.level);
         debug!(world = %self.id(), waves, won, "a five-star run is over");
         let mut events = Vec::new();
         // Nothing for a run without a wave won (chosen here: no recording shows one with its
@@ -1100,6 +1101,8 @@ impl Instance {
                 };
                 events.push(Outgoing::new(session, done));
                 let act = crate::Act::FiveStarCleared {
+                    land,
+                    level,
                     in_time: won,
                     bosses,
                 };
