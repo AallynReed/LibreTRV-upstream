@@ -127,16 +127,20 @@ pub enum Switch {
     /// `world.skylands`: the Cursed Skylands and its spawn pads.
     #[serde(rename = "world.skylands")]
     Skylands,
+    /// `world.igneous`: the Igneous Islands, their spawn pad and their outposts.
+    #[serde(rename = "world.igneous")]
+    Igneous,
 }
 
 impl Switch {
     /// Every switch.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::GeodeHub,
         Self::Dungeons,
         Self::Everdark,
         Self::Drowned,
         Self::Skylands,
+        Self::Igneous,
     ];
 
     /// Its config key.
@@ -148,6 +152,7 @@ impl Switch {
             Self::Everdark => "world.everdark",
             Self::Drowned => "world.drowned",
             Self::Skylands => "world.skylands",
+            Self::Igneous => "world.igneous",
         }
     }
 }
