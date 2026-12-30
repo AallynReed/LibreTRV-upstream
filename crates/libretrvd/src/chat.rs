@@ -1441,7 +1441,7 @@ pub(crate) async fn spread(
                 );
                 if listener.post_line(protocol::player_line(
                     listener.id,
-                    &speaker.name,
+                    speaker.shown(),
                     text,
                     &name,
                 )) {
@@ -1459,7 +1459,7 @@ pub(crate) async fn spread(
                 };
                 if listener.post_line(protocol::player_line(
                     listener.id,
-                    &speaker.name,
+                    speaker.shown(),
                     text,
                     &name,
                 )) {
@@ -1473,7 +1473,7 @@ pub(crate) async fn spread(
             for listener in listeners.filter(|listener| listener.joined(protocol::TRADE_CHANNEL)) {
                 if listener.post_line(protocol::player_line(
                     listener.id,
-                    &speaker.name,
+                    speaker.shown(),
                     text,
                     protocol::TRADE_CHANNEL,
                 )) {
@@ -1486,7 +1486,7 @@ pub(crate) async fn spread(
             for listener in listeners {
                 if listener.post_line(protocol::player_line(
                     listener.id,
-                    &speaker.name,
+                    speaker.shown(),
                     text,
                     channel,
                 )) {
@@ -1504,7 +1504,7 @@ pub(crate) async fn spread(
     session.keep_line(text);
     Some(protocol::player_line(
         session.id,
-        &speaker.name,
+        speaker.shown(),
         text,
         channel,
     ))
@@ -1564,7 +1564,8 @@ fn whisper_to(session: &Session, addressee: &Session, text: &str) -> RawMessage 
             );
             return protocol::chat_error_about(session.id, protocol::CHAT_TARGET_DND, &name);
         }
-        let line = protocol::player_line(addressee.id, &own, text, protocol::WHISPER_CHANNEL);
+        let line =
+            protocol::player_line(addressee.id, (&own, None), text, protocol::WHISPER_CHANNEL);
         if !addressee.post_line(line) {
             debug!(
                 session = session.id,
