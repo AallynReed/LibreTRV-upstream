@@ -346,6 +346,8 @@ struct Asked {
     quest: KillQuest,
     /// The creature a kill quest asks, once born.
     target: Option<EntityId>,
+    /// The chest it left last, a room's.
+    chest: Option<EntityId>,
 }
 
 impl Asked {
@@ -453,6 +455,7 @@ impl Instance {
         origin: [i32; 3],
         (land, row): (Biome, &'static FiveStarRow),
         level: u8,
+        now: Instant,
     ) -> Vec<Outgoing> {
         let mut events = Vec::new();
         if !self.runs.five_stars.contains_key(&origin) {
@@ -464,10 +467,14 @@ impl Instance {
             else {
                 return events;
             };
-            let Some(run) = self.plan_five_star(&dungeon, land, row, level) else {
+            let Some(mut run) = self.plan_five_star(&dungeon, land, row, level) else {
                 warn!(world = %self.id(), kit = %dungeon.kit.name, "a five-star dungeon without a console or a boss's place");
                 return events;
             };
+            // A world that stopped since knows of a run that is over only that it is.
+            if self.runs.cleared.contains(&origin) {
+                run.master.phase = Phase::Over(now, Duration::ZERO);
+            }
             let asks = |asked: &Asked| (asked.quest.at, asked.quest.name.clone());
             let asked: Vec<_> = run.asked.iter().map(asks).collect();
             debug!(world = %self.id(), kit = %dungeon.kit.name, ?asked, "a five-star dungeon's run stands");
@@ -547,6 +554,7 @@ impl Instance {
             asked.push(Asked {
                 quest,
                 target: None,
+                chest: None,
             });
         }
         let [x, _, z] = dungeon.origin;
@@ -958,6 +966,12 @@ impl Instance {
             if let Some(run) = self.runs.five_stars.get_mut(&origin) {
                 run.vaults.push((gone, chest));
             }
+        } else if let Some(run) = self.runs.five_stars.get_mut(&origin)
+            && let Some(old) = run.asked[index].chest.replace(chest)
+        {
+            // One nobody broke since the room's last wave makes way, or they would pile up (chosen
+            // here: the recorded ones were all broken at once).
+            events.extend(self.five_star_gone(old));
         }
         events.extend(self.portal_shown(chest));
         debug!(world = %self.id(), at = ?quest.at, "a five-star quest done");
