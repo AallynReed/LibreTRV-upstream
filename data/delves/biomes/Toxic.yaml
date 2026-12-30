@@ -1,38 +1,49 @@
-# Toxic: its delve tier dressing, its own row; the rules every row shares are
-# data/delves/dressing.yaml. A placeholder: the official dressing of this biome is unknown. Its
-# ranges are its twin's. Its colours and sets come from the install where marked F. Every unmarked
-# value is a guess.
-src: chosen here on its twin Graveyard; the capture never entered this biome
+# Toxic: its delve tier dressing, its own row; the rules every row shares are data/delves/dressing.yaml.
+# Counted over the first copy of each map column; the comment beside a value says what was seen.
+src: 60 recordings of December 2026, its tiers at depth 120, 124, 122, 124
 key: Toxic
-dressing: placeholder
-twin: Graveyard
-colour: 0x232A35          # the memento's darkest theme colour
-tint: [[0.785, 0.997], [0.858, 0.998]]   # the twin's
-liquid: {still: 83, flowing: 84, bits: 32, flowed: 200}   # toxic acid (83 with bit 5, F); acid's reach 1 keeps its sheets small
+dressing: observed
+colour: 0x3D075E          # Seen the chunk colour (its varint is RGB << 8)
+tint: [[0.612, 0.845], [0.856, 0.969]]   # Seen the two fields' ranges
+liquid: {still: 86, flowing: 87, bits: 0, flowed: 1046}   # Seen balefire: 51 still and 1046 flowing a tier
 ornaments:            # tag 9: a hanger of a set, grown down from the slot
-  fill: 0.41             # the twin's fill and size; the set's colours (F)
-  size: [6, 18]
+  fill: 0.58             # Seen 224 of 383
+  size: [3, 47]
   hangers:
-    - {weight: 0.6, parts: [{kind: 55, colours: [0x69189B, 0x631394, 0x7019A6, 0x4BA7A6, 0x40D0A6], high: 1}]}   # toxic_goo
-    - {weight: 0.4, parts: [{kind: 21, colours: [0x450A6A, 0x3D075E, 0x500D79]}]}   # toxic_rock
-sources: 0.84            # tag 10: the twin's
+    - {weight: 0.65, size: [3, 19], parts: [{kind: 55, colours: [0x69189B, 0x631394, 0x7019A6, 0x4BA7A6, 0x40D0A6], high: 1}]}   # Seen 164
+    - {weight: 0.35, size: [24, 47], parts: [{kind: 21, colours: [0x450A6A, 0x3D075E, 0x500D79]}]}   # Seen 87
+sources: 0.97            # tag 10: seen 205 of 211
 lights:               # tag 11
-  fill: 0.73             # the twin's fill; the picks chosen here
+  fill: 0.73             # Seen 529 of 723
   pick:
-    - {taglight: green, weight: 1}
-    - {taglight: chartreuse_yellow, weight: 1}
-# decor: its plants, its kind-34 range less its props, a particle by name
+    - {taglight: green, weight: 278}
+    - {taglight: purple, weight: 251}
+# decor: seen cells (stacks) a tier, mount, rotation and high bits
 decor:
-  - {at: floor, kind: 63, plant: geode_cave_moonlitmoss, n: 13}
-  - {at: floor, kind: 63, plant: geode_cave_cavekelp_green, n: 13}
-  - {at: wall, kind: 34, value: 0x3B, rot: 1, n: 15}
-  - {at: wall, kind: 34, value: 0x3C, rot: 1, n: 15}
-  - {at: wall, kind: 34, value: 0x3D, rot: 1, n: 15}
-  - {at: wall, kind: 34, value: 0x3E, rot: 1, n: 15}
-  - {at: floor, kind: 34, value: 0x3F, n: 15}
-  - {at: floor, kind: 34, value: 0x40, n: 15}
-  - {at: floor, kind: 34, value: 0x41, n: 15}
-  - {at: floor, kind: 34, value: 0x42, n: 15}
-  - {at: floor, kind: 34, value: 0x44, n: 15}
-  - {at: floor, kind: 34, value: 0x45, n: 15}
-  - {at: ceiling, kind: 107, prefab: block/particles/env_delve_slime_dripping, n: 30}
+  - {at: floor, kind: 4, high: 1, ring: true, stack: [deco/delve/big_mushroom_brown_bot, deco/delve/big_mushroom_brown_mid, deco/delve/big_mushroom_brown_top], mids: [2, 4], n: 4}
+  - {at: floor, kind: 4, high: 1, ring: true, stack: [deco/delve/big_mushroom_purple_bot, deco/delve/big_mushroom_purple_mid, deco/delve/big_mushroom_purple_top], mids: [2, 4], n: 2}
+  - {at: ceiling, kind: 59, high: 1, stack: [deco/geode_cave_a_vine_acid_001, deco/geode_cave_a_vine_acid_002, deco/geode_cave_a_vine_acid_003], mids: [1, 4], n: 26}
+  - {at: ceiling, kind: 59, high: 1, stack: [deco/geode_cave_a_vine_turquoise_001, deco/geode_cave_a_vine_turquoise_002, deco/geode_cave_a_vine_turquoise_003], mids: [1, 5], n: 30}
+  - {at: wall, kind: 59, high: 1, stack: [deco/geode_cave_a_vine_wall_blue_001, deco/geode_cave_a_vine_wall_blue_002, deco/geode_cave_a_vine_wall_blue_003], patch: 9, n: 62}
+  - {at: wall, kind: 34, value: 0x3C, rot: 1, n: 46}
+  - {at: wall, kind: 34, value: 0x38, rot: 1, n: 45}
+  - {at: wall, kind: 34, value: 0x3D, rot: 1, n: 45}
+  - {at: wall, kind: 34, value: 0x3B, rot: 1, n: 44}
+  - {at: wall, kind: 34, value: 0x3E, rot: 1, n: 43}
+  - {at: ceiling, kind: 63, plant: geode_cave_daydrop, n: 24}
+  - {at: ceiling, kind: 107, prefab: block/particles/env_placeable_club_slime_dripping_01, n: 20}
+  - {at: floor, kind: 34, value: 0x44, n: 17}
+  - {at: floor, kind: 63, plant: geode_cave_fireheartflower, n: 13}
+  - {at: floor, kind: 63, plant: geode_cave_sunsap, n: 12}
+  - {at: floor, kind: 63, plant: geode_cave_dreamdew, n: 12}
+  - {at: floor, kind: 63, plant: geode_cave_cogwine, n: 12}
+  - {at: floor, kind: 63, plant: geode_cave_buildersblossom, n: 12}
+  - {at: floor, kind: 63, plant: geode_cave_queentrumpets, n: 12}
+  - {at: floor, kind: 34, value: 0x42, n: 10}
+  - {at: floor, kind: 34, value: 0x3F, n: 10}
+  - {at: floor, kind: 34, value: 0x41, n: 9}
+  - {at: floor, kind: 34, value: 0x40, n: 9}
+  - {at: floor, kind: 34, value: 0x45, n: 6}
+  - {at: ceiling, kind: 63, plant: geode_cave_acrobatbark, n: 6}
+  - {at: floor, kind: 34, value: 0x26, n: 2}
+  - {at: floor, kind: 34, value: 0x43, n: 2}

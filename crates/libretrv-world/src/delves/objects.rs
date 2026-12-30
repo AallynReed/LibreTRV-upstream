@@ -60,7 +60,7 @@ pub(crate) fn stand_objects(instance: &mut Instance, n: u32, objects: &[GroundOb
         let quarters = f32::from(anchor_object_turns(object.turns));
         let yaw = (-90.0 * quarters).rem_euclid(360.0);
         let (kind, vitals) = match role {
-            ObjectRole::Station => (DeviceKind::PluginStation, None),
+            ObjectRole::Station | ObjectRole::Deco => (DeviceKind::PluginStation, None),
             // No hit breaks one whose prefab the table lacks, as a dungeon chest's.
             ObjectRole::Chest => {
                 let hits = crate::content::whole_hits(content.prefabs.get(&object.prefab));
@@ -139,10 +139,18 @@ mod tests {
                 (id, device.kind, stands)
             })
             .collect();
-        let [(_, station, stands), (chest, kind, chest_stands)] = standing.as_slice() else {
+        let [
+            (_, station, stands),
+            (chest, kind, chest_stands),
+            (_, store, store_stands),
+        ] = standing.as_slice()
+        else {
             panic!("{standing:?}");
         };
         assert!(station.hosted() && kind.breaks() && !kind.hosted());
+        // Griff, whose offers the host sells.
+        assert!(store.hosted());
+        assert_eq!(store_stands.0, "npc/delve/merchant_catastrophe");
         let at = [70.5, 32.0, 80.5];
         assert_eq!(*stands, (STATION, Some(180.0), [60.5, 32.0, 80.5], None));
         assert_eq!(*chest_stands, (CHEST, Some(270.0), at, Some(3.0)));

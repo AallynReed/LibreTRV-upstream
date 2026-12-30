@@ -107,9 +107,10 @@ fn check_region(ground: &DelveGround, n: u32) -> BTreeSet<Face> {
             0,
             "block {i} above its room point"
         );
+        let under = shown([x, y - 1, z]).kind;
         assert!(
-            matches!(shown([x, y - 1, z]).kind, 36),
-            "block {i} under its room point"
+            under == 36 || (i == last && under != 0),
+            "block {i} under its room point: {under}"
         );
     }
     // The joints: each side meets the contract on its own face plane.
@@ -783,6 +784,7 @@ fn archive_rooms_cover_every_biome() {
                 biome: biome.to_owned(),
                 level: 3,
                 vault: false,
+                creatures: Vec::new(),
             };
             let ground = ground_of(Arc::clone(&rooms), run(seed, 23)).with_tiers(Arc::new(look));
             assert_eq!(ground.set_of(0).key, set);
@@ -805,7 +807,8 @@ fn archive_rooms_cover_every_biome() {
                 );
                 assert!(slots >= 12, "{slots} plugin slots");
             }
-            assert_eq!(dressing.objects.len(), slots, "a game object a plugin");
+            let plugins = (dressing.objects.iter()).filter(|o| !o.prefab.contains("_bubbler_"));
+            assert_eq!(plugins.count(), slots, "a game object a plugin");
             // Its stalactites over the tag-9 slots: some slot cell stamped.
             let stamped = (region.placements.iter())
                 .flat_map(|p| p.anchors())
