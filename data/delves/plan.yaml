@@ -463,7 +463,11 @@ boss:
     - {level: 17, health: 2.51613e10, outgoing: 66825.0, stability: 21409.88, speed: 68.0}   # Seen 7, at 165 to 168
     - {level: 20, health: 4.727273e10, outgoing: 225534.1, stability: 21409.88, speed: 68.0} # Seen 5, at 198 to 208
   untold: [11]
-  tag_factors: [{tag: ranged, health: 0.9166667}]
+  # By its prefab's tags, as prefab_tags does for the path. A shooter: Castle Catastra's own alone, seen once at 127
+  # with 10,800 where the others of its level have 19,800.
+  tag_factors:
+    - {tag: ranged, health: 0.9166667}
+    - {tag: delveShooter, outgoing: 0.54545455, set: {0: 36.0, 1: 36.0}}
 
 # A delve prefab outside mobs.yaml's roster takes these for its kind (mobs.yaml's defaults, seen; a shooter's
 # and a thrower's attack state by its brain, FUN_14074f380): its ability is its brain's first, else `ability`.

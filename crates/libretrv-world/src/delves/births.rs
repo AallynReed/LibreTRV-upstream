@@ -339,13 +339,12 @@ pub fn numbers(data: &PlanData, mobs: &Data, prefab: Option<&Prefab>, birth: &Bi
             (tier.max_health, 0.0)
         }
         Role::Boss => {
-            let (health, outgoing, stability, speed) = boss_numbers(data, tiers, level);
-            let factors = data
-                .boss
-                .tag_factors
-                .iter()
-                .filter(|factor| has(&factor.tag));
-            let health = health * factors.map(|factor| factor.health).product::<f64>();
+            let (mut health, mut outgoing, stability, speed) = boss_numbers(data, tiers, level);
+            for row in data.boss.tag_factors.iter().filter(|row| has(&row.tag)) {
+                health *= row.health;
+                outgoing *= row.outgoing;
+                sheet.extend(row.set.iter().map(|(&stat, &value)| (stat, value)));
+            }
             for &stat in &data.boss.untold {
                 sheet.remove(&stat);
             }
@@ -843,6 +842,17 @@ mod tests {
         }
         let fae = born(&queen, Role::Boss, 115, &["delveAntumbral"]);
         assert_eq!(stat(&fae, MAX_HEALTH), Some(7.15e9));
+        // Castle Catastra's own, a shooter: seen at 127.
+        let caster = prefab(
+            "npc/delve/boss/castle_catastra_generic_biped_tail_cat_caster",
+            &["delveBoss", "delveShooter", "ranged"],
+        );
+        let caster = born(&caster, Role::Boss, 127, &["delveAntumbral"]);
+        assert_eq!(stat(&caster, MAX_HEALTH), Some(1.141_25e10));
+        assert_eq!(
+            (stat(&caster, OUTGOING), stat(&caster, 0)),
+            (Some(10_800.0), Some(36.0))
+        );
         let agile = born(&king, Role::Boss, 64, &["agile"]);
         assert_eq!(
             (stat(&agile, OUTGOING), stat(&agile, SPEED)),

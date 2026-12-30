@@ -59,18 +59,21 @@ done_shape: 5
 # The boss-death spawns, in their spawn order. The depth cap's set is a guess
 # (the station's f9 4).
 sets:
-  continue: [chest, armorforge, station, discovery, deconstructor]
-  vault: [heavy_chest, shadow_chest, armorforge, station, discovery, deconstructor, storage_chest, shadowkey]
+  continue: [chest, armorforge, workbench, griff, station, discovery, deconstructor]
+  vault: [heavy_chest, shadow_chest, armorforge, workbench, griff, station, discovery, deconstructor, storage_chest, shadowkey]
   stopped_timeout: [chest, armorforge, sign, cannot_advance, deconstructor]
-  stopped_cap: [chest, armorforge, station, discovery, deconstructor]
+  stopped_cap: [chest, armorforge, workbench, griff, station, discovery, deconstructor]
 
 # Each prop: a device kind or an NPC prefab, its ring and its yaw. The chests and the vault
-# come from loot.yaml's spawns, the others in their kind's prefab.
+# come from loot.yaml's spawns, the others in their kind's prefab. `land`: only in that land's tiers. The workbench and
+# Griff's second stand are seen once, in Castle Catastra's vault tier 127; that its other tiers have them is inferred.
 props:
   chest: {device: chest, ring: centre}              # loot.yaml's chest, its prefab by depth band
   heavy_chest: {device: heavy_chest, ring: centre}  # loot.yaml's heavy chest
   shadow_chest: {device: shadow_chest, ring: ring1}
   armorforge: {device: armorforge, ring: ring1}
+  workbench: {device: hosted, prefab: placeable/crafting/delve/catastrophe_workbench_standard_interactive, land: CastleCatastra, ring: ring1}
+  griff: {device: hosted, prefab: npc/delve/merchant_catastrophe_postboss, land: CastleCatastra, ring: ring1}
   station: {device: station, ring: ring1}
   sign: {device: sign, ring: ring1}
   discovery: {npc: npc/delve/discovery_caverns, ring: ring1}

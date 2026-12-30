@@ -1653,7 +1653,7 @@ pub struct BossMods {
 pub struct BossNumbers {
     pub anchors: Vec<BossAnchor>,
     pub untold: Vec<usize>,
-    pub tag_factors: Vec<TagFactor>,
+    pub tag_factors: Vec<PrefabTag>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
@@ -1664,13 +1664,6 @@ pub struct BossAnchor {
     pub outgoing: f64,
     pub stability: f64,
     pub speed: f32,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TagFactor {
-    pub tag: String,
-    pub health: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
