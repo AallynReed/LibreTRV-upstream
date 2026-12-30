@@ -135,6 +135,7 @@ mod progress;
 mod progression;
 mod pvp;
 mod quest_ledger;
+mod rally_blade;
 mod rampages;
 mod referrals;
 pub(crate) use pvp::{MatchSetup, OpenMatch, PvpRefusal};
@@ -1048,6 +1049,8 @@ struct Member {
     burst: Option<mapdata::Burst>,
     /// A dungeon portal trip the player took: when it goes and where ([`WorldHost::portal_trip`]).
     trip: Option<(Instant, [f32; 3])>,
+    /// Its use of a Rally Blade under way (`rally_blade`).
+    blade: Option<rally_blade::BladeUse>,
     /// The ids of the entities embedded in the player's own entity ([`Join::embedded`]).
     embedded: Vec<u64>,
     /// While a level up is being sent: the ids the player's own entity had before it, which the
@@ -1610,6 +1613,10 @@ pub(crate) enum GemRequest {
 /// The world service whose `ServiceInventory` the client's community chest window uses
 /// ([`WorldHost::chest_service`]; seen in the hub entry and with the real client).
 const CHEST_SERVICE: &str = "gmworldinventory";
+
+/// "Requires Trove Mastery Rank {0} or greater": the original client's words for a `MetaLevel` a
+/// player doesn't meet ([`WorldHost::lacks_mastery`]).
+const MORE_MASTERY: &str = "$MoreMasteryRequirement";
 
 /// Returns whether a placed object of prefab `path` is a chest whose window the client opens: the
 /// personal chest (the only prefab in the install with 0xF0), a community chest or a club chest
@@ -2526,6 +2533,7 @@ impl WorldHost {
                 streamed_at: None,
                 burst: None,
                 trip: None,
+                blade: None,
                 embedded: join.embedded,
                 level_up_ids: None,
                 swaps,
@@ -3148,21 +3156,26 @@ impl WorldHost {
         // The hub's PvP portal: the open match's world (`pvp`), none for a player in a delve
         // queue (`delves::public`).
         let pvp = self.pvp_portal_use(session, subject);
-        if pvp.is_some() && self.delve_queued_refuses_pvp(session) {
+        if let Some((_, mastery)) = pvp
+            && (self.lacks_mastery(session, mastery) || self.delve_queued_refuses_pvp(session))
+        {
             return self.cancel_interaction(session, entity, counter);
         }
-        if let Some(world) = pvp
+        if let Some((world, _)) = pvp
             && self.take_trip(session, crate::travel::Destination::Pvp(world))
         {
             debug!(session = %session, "through the PvP match's portal");
             return;
         }
         // The hub's coin game portal: the game's world (`minigame`).
-        if self.minigame_portal_use(session, subject)
-            && self.take_trip(session, crate::travel::Destination::Minigame)
-        {
-            debug!(session = %session, "through the coin game's portal");
-            return;
+        if self.minigame_portal_use(session, subject) {
+            if self.lacks_mastery(session, self.schedule.min_mastery()) {
+                return self.cancel_interaction(session, entity, counter);
+            }
+            if self.take_trip(session, crate::travel::Destination::Minigame) {
+                debug!(session = %session, "through the coin game's portal");
+                return;
+            }
         }
         // A club portal of the hub: its club's world (`club_hq`).
         if let Some(to) = self.club_hq_portal(session, subject)
@@ -3189,7 +3202,11 @@ impl WorldHost {
         if self.claim_on_wire(store, session, subject) {
             return;
         }
-        // A Qubesly, the Rally Blade or a hub board leaves its begin unanswered (`golden_thread`).
+        // The Rally Blade's begin stands, answered once its key is let go or held (`rally_blade`).
+        if self.begin_blade(session, prefab.as_deref(), counter, now) {
+            return;
+        }
+        // A Qubesly or a hub board leaves its begin unanswered (`golden_thread`).
         if prefab.is_some_and(|prefab| self.leaves_unanswered(&prefab)) {
             trace!(session = %session, "a begin left unanswered, as the official server left it");
             return;
@@ -3203,6 +3220,20 @@ impl WorldHost {
             }
         }
         self.cancel_interaction(session, entity, counter);
+    }
+
+    /// Whether `session`'s player is below the TRV mastery `least` that the thing it uses asks
+    /// (the `MetaLevel` of its 0x1DE); it is told so in the words its sign has for it in the
+    /// original client, which lets nobody below it begin a use (`FUN_1407351d0`).
+    fn lacks_mastery(&mut self, session: SessionId, least: u32) -> bool {
+        let level = (self.members.get(&session)).map_or(0, |member| member.mastery.level);
+        if level < least {
+            debug!(session = %session, least, "a use below its TRV mastery refused");
+            let least = [least.to_string()];
+            let notice = protocol::delves::gateway::notice(MORE_MASTERY, &least, false);
+            self.deliver_frame(session, vec![notice], Delivery::Reliable);
+        }
+        level < least
     }
 
     /// `CancelInteractionRPC (counter)` of `session`'s player `entity`, to it and the others.
@@ -3322,11 +3353,12 @@ impl WorldHost {
         }
     }
 
-    /// `session`'s client ended its interaction `counter`, a key's use
-    /// (`EndOrQueueInteraction`, `crate::world::actions`): the vault's opening it began ends with
-    /// nothing, the key kept ([`Registry::end_key`]); the tick tells the lock.
+    /// `session`'s client ended its interaction `counter`, a key's use or one with a thing of the
+    /// world (`EndOrQueueInteraction`, `crate::world::actions`): the vault's opening it began ends
+    /// with nothing, the key kept ([`Registry::end_key`]); the tick tells the lock.
     pub(crate) fn end_key(&mut self, store: &mut Store, session: SessionId, counter: i64) {
         self.end_hold(store, session, counter);
+        self.end_blade(session, counter, Instant::now());
         if self.registry.end_key(session, counter, Instant::now()) {
             debug!(session = %session, "a vault's opening ended by its client");
         }
@@ -5562,6 +5594,7 @@ impl WorldHost {
         self.follow_gates(now);
         self.tell_tallies(now);
         self.trips_due(now);
+        self.blades_due(store, now);
         self.send_bursts();
         self.send_terraform_areas(now);
         self.follow_club_gardens();
