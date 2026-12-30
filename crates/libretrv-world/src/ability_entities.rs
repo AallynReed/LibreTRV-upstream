@@ -2567,7 +2567,8 @@ impl Sim {
         } else {
             self.told_of_cast(spawn.caster)
         };
-        let sheet = prefab.is_body().then(|| minion::sheet_of(prefab));
+        let stands = prefab.is_body() || (mob && prefab.is_target());
+        let sheet = stands.then(|| minion::sheet_of(prefab));
         let birth = Birth::Ability {
             prefab,
             spawn: &spawn,
