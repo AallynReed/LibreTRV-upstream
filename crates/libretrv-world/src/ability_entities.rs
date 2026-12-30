@@ -1614,7 +1614,7 @@ impl Sim {
             _ => at,
         };
         // A player's throw's piñata, which the world bears.
-        if let Some(pinata) = self.pinata_of(&impact.prefab, walk.caster) {
+        if let Some(pinata) = self.pinata_of(&impact.prefab, walk.caster, Some(walk.id)) {
             let (born_at, pinata) = ((at, yaw.unwrap_or(0.0)), (impact.prefab.as_str(), pinata));
             return self.pinata_born(walk.blocks, pinata, walk.caster, born_at, walk.now);
         }
@@ -2031,7 +2031,7 @@ impl Sim {
                 let scattered = scatter.map(|scatter| self.scattered(blocks, at, scatter));
                 let (from, yaw) = scattered.map_or((from, yaw), |cell| (cell, Some(0.0)));
                 // A piñata in a player's chain: a Bobble Pod's.
-                if let Some(pinata) = self.pinata_of(prefab, caster) {
+                if let Some(pinata) = self.pinata_of(prefab, caster, Some(request.holder)) {
                     let (born, at) = ((prefab.as_str(), pinata), (from, yaw.unwrap_or(0.0)));
                     events.extend(self.pinata_born(blocks, born, caster, at, now));
                     continue;
@@ -2213,7 +2213,7 @@ impl Sim {
     fn pinata_born(
         &mut self,
         blocks: &Blocks,
-        (prefab, pinata): (&str, Pinata),
+        (prefab, mut pinata): (&str, Pinata),
         caster: EntityId,
         (at, yaw): ([f32; 3], f32),
         now: Instant,
@@ -2226,6 +2226,13 @@ impl Sim {
         let cast = (caster, caster);
         let events = self.zone_born(blocks, (&born, prefab), cast, (at, yaw, [0.0; 3]), now);
         let mob = self.zone_born.get(before).copied();
+        if pinata.throw.is_some() {
+            let born = self.ents.brain.values_mut();
+            let born = born.filter_map(|mind| mind.pinata.as_mut());
+            for other in born.filter(|other| other.throw == pinata.throw) {
+                (other.one_of_many, pinata.one_of_many) = (true, true);
+            }
+        }
         if let Some(mind) = mob.and_then(|mob| self.ents.brain.get_mut(&mob)) {
             debug!(prefab, "a piñata born");
             self.thrown_pinatas.push(pinata.thrower);
@@ -2245,7 +2252,7 @@ impl Sim {
         (at, yaw): ([f32; 3], f32),
         now: Instant,
     ) -> Vec<Outgoing> {
-        let Some(pinata) = self.pinata_of(prefab, player) else {
+        let Some(pinata) = self.pinata_of(prefab, player, None) else {
             debug!(prefab, "a piñata given that is no piñata; not born");
             return Vec::new();
         };
@@ -2333,9 +2340,9 @@ impl Sim {
     }
 
     /// Returns the piñata that the creature `prefab` cast by `caster` is: its first tag the rule
-    /// names, its thrower being the player at its chain's root, and its reach its 0x4E f19. `None`
-    /// for any other prefab, or one in a mob's chain.
-    fn pinata_of(&self, prefab: &str, caster: EntityId) -> Option<Pinata> {
+    /// names, its thrower being the player at its chain's root, and its reach its 0x4E f19. `throw`
+    /// bore it. `None` for any other prefab, or one in a mob's chain.
+    fn pinata_of(&self, prefab: &str, caster: EntityId, throw: Option<EntityId>) -> Option<Pinata> {
         let own = self.content.prefabs.get(prefab);
         let own = own.filter(|own| own.kind == CREATURE_KIND)?;
         let tag = self.content.lootboxes.pinata_tag(&own.tags)?.to_owned();
@@ -2346,6 +2353,8 @@ impl Sim {
             tag,
             hatted,
             reach: own.loot.map(|loot| loot.reach),
+            throw,
+            one_of_many: false,
         })
     }
 
