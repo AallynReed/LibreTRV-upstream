@@ -595,6 +595,11 @@ impl Sim {
         Some(hit)
     }
 
+    /// Whether `dealer` is of a mob's chain, that mob gone or not.
+    fn of_mobs(&self, dealer: &Dealer) -> bool {
+        self.ents.brain.contains_key(&dealer.root) || self.ents.mobs_chain(dealer.entity)
+    }
+
     /// [`WorldEvent::NothingDealt`] of `dealer` on `target`, to its player alone; nothing for a
     /// mob's.
     fn nothing_dealt(dealer: &Dealer, target: EntityId) -> Vec<Outgoing> {
@@ -700,7 +705,7 @@ impl Sim {
         let sided = self.ents.sided.contains_key(&target) && self.player_of(root).is_some();
         // The mobs fight a player's minion of 0x02 f6, and in a PvP world so do the other
         // players. f6 lets a hostile hit in, and the sides are the roots' (`FUN_140784200`).
-        let foe = self.ents.brain.contains_key(&root)
+        let foe = self.of_mobs(dealer)
             || (self.ents.session.contains_key(&root)
                 && root != root_of(&self.ents, target)
                 && self.rivals(root, root_of(&self.ents, target)));
@@ -1163,6 +1168,12 @@ impl Sim {
         clamp.filter(|_| hit.damage.flags & 2 == 0)
     }
 
+    /// The clamp of `id`, an entity on the side the players' hits take
+    /// ([`crate::entities::Entities::sided`]).
+    fn clamp_of(&mut self, id: EntityId) -> Option<&mut HitClamp> {
+        self.ents.sided.get_mut(&id)?.as_mut()
+    }
+
     /// Lands `amount` of `struck` on its minion, and sends it to the players who see the minion.
     fn minion_hurt(&mut self, struck: &Struck<'_>, amount: f64, out: &mut Landing) -> bool {
         let (target, now, dealer) = (struck.target, struck.now, &struck.hit.dealer);
@@ -1411,7 +1422,7 @@ impl Sim {
         out: &mut Landing,
     ) -> bool {
         let dealer = &struck.hit.dealer;
-        let mobs = self.ents.brain.contains_key(&dealer.root);
+        let mobs = self.of_mobs(dealer);
         let saveless = mobs && struck.hit.damage.passes_shields;
         let on = self.content.battle_block_on.load(Ordering::Relaxed);
         // The look through the players only where it matters.
@@ -2054,7 +2065,16 @@ impl Sim {
                 .events
                 .extend(self.lose_energy(hit.holder, info.energy, now));
         }
-        let Some(landing) = self.land(hit.holder, &blow, now, rolls) else {
+        // No one's hit of f9 lifts the most a hit takes of its holder for itself (`FUN_1406699a0`): a
+        // boss's mushroom dies of it whole, a Dracolyte's idol loses 1 (both seen).
+        let lifts = blow.dealer.entity == NO_CASTER && hit.lifts_most(&content);
+        let most = self.clamp_of(hit.holder).filter(|_| lifts);
+        let most = most.map(|clamp| std::mem::replace(&mut clamp.most, -1));
+        let landing = self.land(hit.holder, &blow, now, rolls);
+        if let (Some(most), Some(clamp)) = (most, self.clamp_of(hit.holder)) {
+            clamp.most = most;
+        }
+        let Some(landing) = landing else {
             return landed;
         };
         landed.events.extend(landing.events);

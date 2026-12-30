@@ -69,6 +69,8 @@ pub struct Birth {
     pub clone: bool,
     /// Its tier's depth.
     pub depth: u32,
+    /// Its tier's zone level.
+    pub level: u32,
     /// Its tier's index.
     pub tier: u32,
     /// Whether its tier is the vault's (`tier2`).
@@ -147,6 +149,7 @@ impl Birth {
             role: Role::Npc,
             clone: false,
             depth: plan.depth,
+            level: plan.level,
             tier: plan.n,
             vault: plan.vault,
             mods: Vec::new(),
@@ -165,6 +168,14 @@ impl Birth {
 #[must_use]
 pub fn level(depth: u32) -> u32 {
     level_of(&DelveData::builtin().plan, depth)
+}
+
+/// The zone level at `depth` in a Challenge Delve or another: [`level_of`]'s, or outside of one a
+/// depth's own (plan.yaml `levels.dips`).
+#[must_use]
+pub fn level_in(data: &PlanData, depth: u32, challenge: bool) -> u32 {
+    let dip = data.levels.dips.get(&depth).filter(|_| !challenge);
+    dip.copied().unwrap_or_else(|| level_of(data, depth))
 }
 
 /// The zone level at `depth`: floor(a * sqrt depth - b) within 0 and `max`, a level of `starts`
@@ -292,11 +303,7 @@ pub fn boss_numbers(data: &PlanData, tiers: &MobTiers, level: u32) -> (f64, f64,
     let boss = &data.boss;
     let anchors = &boss.anchors;
     let health = anchored(anchors, level, |a| a.health, |l| row(data, tiers, l).0);
-    let outgoing = if level >= boss.row_from {
-        f64::from(boss.row_factor) * row(data, tiers, level).1
-    } else {
-        anchored(anchors, level, |a| a.outgoing, |l| row(data, tiers, l).1)
-    };
+    let outgoing = anchored(anchors, level, |a| a.outgoing, |l| row(data, tiers, l).1);
     let stability = anchored(anchors, level, |a| a.stability, |_| 1.0) as f32;
     let speed = (anchors.iter().rev().find(|a| a.level <= level))
         .or(anchors.first())
@@ -308,7 +315,7 @@ pub fn boss_numbers(data: &PlanData, tiers: &MobTiers, level: u32) -> (f64, f64,
 #[must_use]
 pub fn numbers(data: &PlanData, mobs: &Data, prefab: Option<&Prefab>, birth: &Birth) -> Numbers {
     let tiers = mobs.mob_tiers();
-    let level = level_of(data, birth.depth);
+    let level = birth.level;
     let tags = prefab.map_or(&[][..], |prefab| &prefab.tags[..]);
     let has = |tag: &str| tags.iter().any(|held| held.eq_ignore_ascii_case(tag));
     let own = |stat: usize| {
@@ -332,13 +339,12 @@ pub fn numbers(data: &PlanData, mobs: &Data, prefab: Option<&Prefab>, birth: &Bi
             (tier.max_health, 0.0)
         }
         Role::Boss => {
-            let (health, outgoing, stability, speed) = boss_numbers(data, tiers, level);
-            let factors = data
-                .boss
-                .tag_factors
-                .iter()
-                .filter(|factor| has(&factor.tag));
-            let health = health * factors.map(|factor| factor.health).product::<f64>();
+            let (mut health, mut outgoing, stability, speed) = boss_numbers(data, tiers, level);
+            for row in data.boss.tag_factors.iter().filter(|row| has(&row.tag)) {
+                health *= row.health;
+                outgoing *= row.outgoing;
+                sheet.extend(row.set.iter().map(|(&stat, &value)| (stat, value)));
+            }
             for &stat in &data.boss.untold {
                 sheet.remove(&stat);
             }
@@ -493,7 +499,8 @@ pub fn kind(content: &WorldContent, prefab: &Prefab) -> MobKind {
 
 /// The seed of `birth` spawned in `form`, of `kind` where its prefab is known. Its numbers go on
 /// its sheet over its prefab's own stats, and those that differ are told (its 0x0E f0). It
-/// carries its tags, its level (past 15 too), its side, and its [`DelveBirth`].
+/// carries its tags, its level as far as it is told (plan.yaml `levels.told_max`), its side, and
+/// its [`DelveBirth`].
 #[must_use]
 pub fn seed(
     content: &WorldContent,
@@ -530,7 +537,8 @@ pub fn seed(
     seed.stats = CombatStats::from_values(values);
     seed.max_health = numbers.health;
     seed.tags = tags(data, birth, &numbers);
-    seed.level = (numbers.level > 0).then(|| i32::try_from(numbers.level).unwrap_or(i32::MAX));
+    let told = numbers.level.min(data.levels.told_max);
+    seed.level = (told > 0).then(|| i32::try_from(told).unwrap_or(i32::MAX));
     seed.boss = birth.role == Role::Boss;
     if prefab.and_then(|prefab| prefab.team) == Some(PLAYER_TEAM) {
         seed.team = PLAYER_TEAM;
@@ -660,6 +668,7 @@ mod tests {
             role,
             clone: false,
             depth,
+            level: level(depth),
             tier: 0,
             vault: false,
             mods: mods.iter().map(|&id| id.to_owned()).collect(),
@@ -720,7 +729,15 @@ mod tests {
         assert!(fits(8.56) && fits(8.5407) && fits(8.5916));
         assert!(!fits(8.5406) && !fits(8.5917));
         assert_eq!((level(1), level(164), level(10_000)), (0, 17, 20));
-        assert_eq!((level(202), level(203), level(210)), (19, 20, 20));
+        assert_eq!(
+            [level(128), level(129), level(192), level(193)],
+            [13, 14, 19, 20]
+        );
+        let in_120 = |challenge| level_in(data, 120, challenge);
+        assert_eq!(
+            (in_120(false), in_120(true), level_in(data, 119, false)),
+            (12, 13, 13)
+        );
         assert_eq!(zone_key(data, 1), "$ZoneLevel_Adept");
         assert_eq!(zone_key(data, 7), "$ZoneLevel_Uber_4");
         assert_eq!(zone_key(data, 12), "$ZoneLevel_Uber_9");
@@ -803,13 +820,16 @@ mod tests {
 
         // Bosses: their anchors, the fae queen's ranged 11/12, the agile one's 810.
         for (depth, health, outgoing, stability, speed) in [
-            (23, 990_990.0f32, 21.01, 10_199.99, 64.0),
+            (10, 66_000.0f32, 2.2, 7_170.29, 60.0),
+            (23, 990_990.0, 21.01, 10_199.99, 64.0),
             (63, 1e8, 660.0, 21_409.88, 68.0),
             (110, 1.698_12e9, 5_500.0, 21_409.88, 68.0),
             (114, 7.8e9, 13_200.0, 21_409.88, 68.0),
             (126, 1.245e10, 19_800.0, 21_409.88, 68.0),
-            (165, 2.516_13e10, 77_343.75, 21_409.88, 68.0),
-            (204, 4.727_273e10, 151_060.8, 21_409.88, 68.0),
+            (129, 1.813_95e10, 19_800.0, 21_409.88, 68.0),
+            (145, 2.0e10, 29_700.0, 21_409.88, 68.0),
+            (165, 2.516_13e10, 66_825.0, 21_409.88, 68.0),
+            (204, 4.727_273e10, 225_534.1, 21_409.88, 68.0),
         ] {
             let boss = born(&king, Role::Boss, depth, &["spitsFire"]);
             assert_eq!(stat(&boss, MAX_HEALTH), Some(health));
@@ -822,6 +842,17 @@ mod tests {
         }
         let fae = born(&queen, Role::Boss, 115, &["delveAntumbral"]);
         assert_eq!(stat(&fae, MAX_HEALTH), Some(7.15e9));
+        // Castle Catastra's own, a shooter: seen at 127.
+        let caster = prefab(
+            "npc/delve/boss/castle_catastra_generic_biped_tail_cat_caster",
+            &["delveBoss", "delveShooter", "ranged"],
+        );
+        let caster = born(&caster, Role::Boss, 127, &["delveAntumbral"]);
+        assert_eq!(stat(&caster, MAX_HEALTH), Some(1.141_25e10));
+        assert_eq!(
+            (stat(&caster, OUTGOING), stat(&caster, 0)),
+            (Some(10_800.0), Some(36.0))
+        );
         let agile = born(&king, Role::Boss, 64, &["agile"]);
         assert_eq!(
             (stat(&agile, OUTGOING), stat(&agile, SPEED)),
@@ -844,6 +875,8 @@ mod tests {
             (13, &[][..], 8_000.0, "delveDark13"),
             (13, &["delveAntumbral"][..], 7_333.0, "delveDark13Less"),
             (14, &[][..], 10_000.0, "delveDark14"),
+            (15, &["delveAntumbral"][..], 11_000.0, "delveDark15Less"),
+            (15, &["delveTenebrous"][..], 12_000.0, "delveDark15Great"),
             (20, &[][..], 23_500.0, "delveDark20"),
             (20, &["delveTenebrous2"][..], 25_500.0, "delveDark20Greater"),
             (
@@ -949,6 +982,12 @@ mod tests {
             Some((6_000.0, 51))
         );
         assert_eq!((mob.level, mob.max_health), (Some(12), 13e6));
+        // A creature of level 20 says 15.
+        let deep = birth(&melee.path, Role::Path, 204, &[]);
+        assert_eq!(
+            seed(&content, None, &deep, SpawnForm::Asset).level,
+            Some(15)
+        );
         // Both stand where they are born, never lifted out of the blocks they meet.
         assert_eq!((boss.ai.birth_rise, mob.ai.birth_rise), (0.0, 0.0));
         // An NPC keeps its prefab's side, the players', and its brain's stance; a path mob is on

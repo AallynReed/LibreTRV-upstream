@@ -215,7 +215,7 @@ impl TierPlan {
     pub fn of(data: &PlanData, run: &Run, n: u32, earlier: &[TierPlan]) -> Self {
         let mut draw = Draw::new(run.seed, n);
         let depth = run.depth + n;
-        let level = births::level_of(data, depth);
+        let level = births::level_in(data, depth, run.challenge);
         let vault = (n + 1).is_multiple_of(data.vault.every);
         let vaults_before = earlier.iter().filter(|plan| plan.vault).count();
         let previous = earlier.last();
@@ -239,9 +239,12 @@ impl TierPlan {
         let rooms = layout(data, objective_kind, &types, &mut draw);
         let objective = objective_of(data, objective_kind, level, vault, &types, &rooms);
         let (boss, boss_prefab) = choose_boss(data, row, vault, previous, &forced, &mut draw);
-        let boss_mods = boss_mods(data, run, level, vault, &mut draw);
-        let lair_mod = (depth >= data.lair_mods.from_depth)
-            .then(|| pick_row(&data.lair_mods.rows, |row| row.weight, &mut draw))
+        let boss_mods = boss_mods(data, level, &mut draw);
+        let mods = &data.lair_mods;
+        let all: f64 = mods.none + mods.rows.iter().map(|row| row.weight).sum::<f64>();
+        let has = depth >= mods.from_depth && !draw.chance(mods.none / all);
+        let lair_mod = has
+            .then(|| pick_row(&mods.rows, |row| row.weight, &mut draw))
             .flatten()
             .map(|row| row.id.clone());
         let path_mod = (draw.chance(step_value(&data.path_mods.chance, level)))
@@ -623,6 +626,7 @@ fn choose_mods(
         let weights: Vec<f64> = (data.creature_mods.iter())
             .map(|row| {
                 let usable = row.pool
+                    && row.from <= level
                     && (!row.challenge || run.challenge)
                     && !without.contains(&row.id.as_str())
                     && !mods.contains(&row.id)
@@ -879,25 +883,24 @@ fn choose_boss(
         .unwrap_or_default()
 }
 
-/// The boss's creature mods: `normal` or a vault's `vault` of the pool, antumbral in one slot
-/// from the Dark level.
-fn boss_mods(data: &PlanData, run: &Run, level: u32, vault: bool, draw: &mut Draw) -> Vec<String> {
+/// The boss's creature mods (plan.yaml `bosses.mods`): antumbral from the Dark level as often as it
+/// says, else a placebo, then one of its pool or none.
+fn boss_mods(data: &PlanData, level: u32, draw: &mut Draw) -> Vec<String> {
     let rules = &data.bosses.mods;
-    let wanted = if vault { rules.vault } else { rules.normal };
-    let mut mods = Vec::new();
-    for _ in 0..wanted {
-        let without: Vec<&str> = mods.iter().map(String::as_str).chain([PLACEBO]).collect();
-        mods.extend(
-            choose_mods(data, run, 0, false, &without, draw)
-                .into_iter()
-                .take(1),
-        );
-    }
-    if data.dark_mods.at(level).is_some() && !mods.is_empty() {
-        let slot = usize::try_from(draw.next() % mods.len() as u64).unwrap_or(0);
-        mods[slot].clone_from(&data.dark_mods.antumbral);
-    }
-    mods
+    let dark = data.dark_mods.at(level).is_some() && draw.chance(rules.dark);
+    let first = if dark {
+        data.dark_mods.antumbral.clone()
+    } else {
+        PLACEBO.to_owned()
+    };
+    let open = |row: &(String, f64, u32)| row.2 <= level && row.0 != first;
+    let weights: Vec<f64> = (rules.pool.iter())
+        .map(|row| if open(row) { row.1 } else { 0.0 })
+        .chain([rules.none])
+        .collect();
+    let second = draw.weighted(&weights).and_then(|at| rules.pool.get(at));
+    let second = second.map(|row| row.0.clone());
+    std::iter::once(first).chain(second).collect()
 }
 
 /// A row of `rows` drawn by `weight`.
@@ -1258,6 +1261,11 @@ pub struct Levels {
     /// The first depth of a level, where it is not the formula's.
     #[serde(default)]
     pub starts: BTreeMap<u32, u32>,
+    /// A depth's level outside of a Challenge Delve, where it is not that.
+    #[serde(default)]
+    pub dips: BTreeMap<u32, u32>,
+    /// The most a creature's frame and the world's definition tell.
+    pub told_max: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -1307,6 +1315,9 @@ pub struct CreatureMod {
     pub label: String,
     #[serde(default)]
     pub deco: Option<String>,
+    /// The least zone level a type draws it at.
+    #[serde(default)]
+    pub from: u32,
     pub count: f64,
     #[serde(default = "one")]
     pub health: f64,
@@ -1517,6 +1528,8 @@ pub struct PathMod {
 #[serde(deny_unknown_fields)]
 pub struct LairMods {
     pub from_depth: u32,
+    /// The weight of a boss without one.
+    pub none: f64,
     pub rows: Vec<LairMod>,
 }
 
@@ -1627,18 +1640,20 @@ pub struct Bosses {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BossMods {
-    pub normal: u32,
-    pub vault: u32,
+    /// How often it has the antumbral mod from the Dark level on, else a placebo.
+    pub dark: f64,
+    /// The weight of a boss without a second mod.
+    pub none: f64,
+    /// The second mod's: its id, its weight and its least level.
+    pub pool: Vec<(String, f64, u32)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BossNumbers {
     pub anchors: Vec<BossAnchor>,
-    pub row_from: u32,
-    pub row_factor: f32,
     pub untold: Vec<usize>,
-    pub tag_factors: Vec<TagFactor>,
+    pub tag_factors: Vec<PrefabTag>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
@@ -1649,13 +1664,6 @@ pub struct BossAnchor {
     pub outgoing: f64,
     pub stability: f64,
     pub speed: f32,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TagFactor {
-    pub tag: String,
-    pub health: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -1774,8 +1782,7 @@ mod tests {
             assert_ne!(pair[0].biome, pair[1].biome);
             assert_ne!(pair[0].boss, pair[1].boss);
         }
-        // Zones 1 and 2: one mod a type, a vault's 0 to 2, no Dark; zone 12 and up: 1 or 2, an
-        // antumbral type and boss.
+        // Zones 1 and 2: one mod a type, a vault's 0 to 2, no Dark; zone 12 and up: 1 or 2.
         let deep = Run {
             depth: 114,
             ..run.clone()
@@ -1787,7 +1794,8 @@ mod tests {
             for kind in plan.types.iter().filter(|kind| !kind.mini_boss) {
                 let mods = kind.mods.len();
                 let allowed = match (dark, plan.vault) {
-                    (true, _) => (1..=2).contains(&mods),
+                    // A vault's below 13 may still be bare.
+                    (true, vault) => mods <= 2 && (mods > 0 || (vault && plan.level < 13)),
                     (false, true) => mods <= 2,
                     (false, false) => mods == 1,
                 };
@@ -1796,7 +1804,13 @@ mod tests {
             }
             let antumbral = |mods: &[String]| mods.iter().any(|id| id == "delveAntumbral");
             assert!(dark || !plan.types.iter().any(|kind| antumbral(&kind.mods)));
-            assert_eq!(antumbral(&plan.boss_mods), dark);
+            // A boss: antumbral or a placebo, then one of its own few or none.
+            let [first, second @ ..] = plan.boss_mods.as_slice() else {
+                panic!("a boss without a mod");
+            };
+            assert!(first == PLACEBO || (dark && first == "delveAntumbral"));
+            let own = |id: &String| data.bosses.mods.pool.iter().any(|row| row.0 == *id);
+            assert!(second.len() <= 1 && second.iter().all(own), "{second:?}");
             assert_eq!(plan.types.len(), 4);
             assert_eq!(plan.rooms.len(), 12);
             if plan.types.iter().any(|kind| kind.mini_boss) {

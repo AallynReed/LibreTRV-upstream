@@ -1,37 +1,52 @@
-# Amperium: its delve tier dressing, its own row; the rules every row shares are
-# data/delves/dressing.yaml. A placeholder: the official dressing of this biome is unknown. Its
-# ranges are its twin's. Its colours and sets come from the install where marked F. Every unmarked
-# value is a guess.
-src: chosen here on its twin Neon; the capture never entered this biome
+# Amperium: its delve tier dressing, its own row; the rules every row shares are data/delves/dressing.yaml.
+# Counted over the first copy of each map column; the comment beside a value says what was seen.
+src: 60 recordings of December 2026, its tiers at depth 11, 117
 key: Amperium
-dressing: placeholder
-twin: Neon
-colour: 0x211F1F          # the memento's darkest theme colour
-tint: [[0.926, 0.987], [0.935, 0.995]]   # the twin's
-liquid: {still: 70, flowing: 71, bits: 0, flowed: 1026}   # plasma, the Neon twin's
-ornaments:            # tag 9: a hanger of a set, grown down from the slot
-  fill: 0.16             # the twin's fill and size; the set's colours (F)
-  size: [12, 46]
+dressing: observed
+colour: 0xB33600          # Seen the chunk colour (its varint is RGB << 8)
+tint: [[0.853, 0.890], [0.950, 0.987]]   # Seen the two fields' ranges
+liquid: {still: 70, flowing: 71, bits: 0, flowed: 1101}   # Seen plasma: 50 still and 1101 flowing a tier
+ornaments:            # tag 9: the archive's own hangers (data/delves/rooms.yaml, stamps)
+  fill: 0.25             # Seen 41 of 164, never turned
+  size: [25, 45]
+  # Grown ones, on trvd's own rooms alone, of the archive's hangers' colours.
   hangers:
-    - {weight: 0.5, parts: [{kind: 55, colours: [0xF0F0F0, 0xE5E5E5, 0xF9F9F9, 0xFFFFFF, 0xD6D6D6], high: 1}]}   # rock_white
-    - {weight: 0.5, parts: [{kind: 21, colours: [0x616161, 0x656565, 0x6B6B6B]}]}   # spires_rock
-sources: 0.96            # tag 10: the twin's
+    - {weight: 0.5, parts: [{kind: 55, colours: [0x00D7CA, 0x00D7CA, 0x000000], high: 1}]}
+    - {weight: 0.25, parts: [{kind: 55, colours: [0x6C1AFF, 0x6C1AFF, 0x000000], high: 1}]}
+    - {weight: 0.25, parts: [{kind: 55, colours: [0xFF1A70], high: 1}, {kind: 24, colours: [0xFF1A70], high: 1}]}
+sources: 0.97            # tag 10: seen 101 of 104
 lights:               # tag 11
-  fill: 0.6             # the twin's fill; the picks chosen here
+  fill: 0.67             # Seen 218 of 324
   pick:
-    - {taglight: blue, weight: 1}
-    - {taglight: white, weight: 1}
-# decor: its plants, its kind-34 range less its props, a particle by name
+    - {taglight: orange, weight: 112}
+    - {taglight: white_dim, weight: 54}
+    - {taglight: yellow, weight: 52}
+# decor: seen cells (stacks) a tier, mount, rotation and high bits
 decor:
-  - {at: floor, kind: 63, plant: geode_cave_cogwine, n: 13}
+  - {at: wall, kind: 34, value: 0xD1, rot: 1, n: 40}
+  - {at: wall, kind: 34, value: 0xDA, rot: 1, n: 38}
+  - {at: wall, kind: 34, value: 0xD9, rot: 1, n: 38}
+  - {at: wall, kind: 34, value: 0xD0, rot: 1, n: 36}
+  - {at: wall, kind: 34, value: 0xD3, rot: 1, n: 26}
+  - {at: wall, kind: 34, value: 0xD8, rot: 1, n: 26}
+  - {at: wall, kind: 34, value: 0xD4, rot: 1, n: 24}
+  - {at: wall, kind: 34, value: 0xD6, rot: 1, n: 23}
+  - {at: wall, kind: 34, value: 0xD5, rot: 1, n: 21}
+  - {at: wall, kind: 34, value: 0xD2, rot: 1, n: 20}
+  - {at: wall, kind: 34, value: 0xD7, rot: 1, n: 19}
+  - {at: ceiling, kind: 34, value: 0xCE, n: 18}
+  - {at: ceiling, kind: 34, value: 0xCC, n: 17}
+  - {at: ceiling, kind: 34, value: 0xCD, n: 16}
+  - {at: ceiling, kind: 34, value: 0xCF, n: 15}
+  - {at: ceiling, kind: 34, value: 0xCA, n: 14}
+  - {at: ceiling, kind: 34, value: 0xCB, n: 14}
   - {at: floor, kind: 63, plant: geode_cave_buildersblossom, n: 13}
-  - {at: floor, kind: 63, plant: geode_cave_moonlitmoss, n: 13}
-  - {at: ceiling, kind: 34, value: 0xC7, n: 15}
-  - {at: ceiling, kind: 34, value: 0xC8, n: 15}
-  - {at: ceiling, kind: 34, value: 0xC9, n: 15}
-  - {at: ceiling, kind: 34, value: 0xCA, n: 15}
-  - {at: wall, kind: 34, value: 0xCF, rot: 1, n: 15}
-  - {at: wall, kind: 34, value: 0xD0, rot: 1, n: 15}
-  - {at: wall, kind: 34, value: 0xD3, rot: 1, n: 15}
-  - {at: floor, kind: 34, value: 0xD7, n: 15}
-  - {at: ceiling, kind: 107, prefab: block/particles/env_delve_electricity, n: 30}
+  - {at: floor, kind: 34, value: 0x16, n: 12}
+  - {at: floor, kind: 63, plant: geode_cave_moonlitmoss, n: 12}
+  - {at: ceiling, kind: 34, value: 0xC8, n: 12}
+  - {at: ceiling, kind: 34, value: 0xC7, n: 12}
+  - {at: floor, kind: 34, value: 0x13, n: 10}
+  - {at: floor, kind: 34, value: 0x14, n: 10}
+  - {at: floor, kind: 34, value: 0x12, n: 10}
+  - {at: ceiling, kind: 34, value: 0xC9, n: 10}
+  - {at: floor, kind: 34, value: 0x15, n: 8}
