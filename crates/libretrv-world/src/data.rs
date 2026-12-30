@@ -1634,9 +1634,9 @@ pub struct OreTuning {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Flask {
-    /// A vial's use cooldown in seconds by its key, in place of its 0x10E f3: by Q and by its own
-    /// trigger alike. A vial with no row keeps its file's (0 on every vial).
-    pub use_cooldowns: BTreeMap<String, f64>,
+    /// The seconds from one drink a vial takes by itself to its next, by the path of the 0x234
+    /// that drinks, in place of that effect's base f9. One with no row keeps its file's (0).
+    pub auto_cooldowns: BTreeMap<String, f32>,
 }
 
 /// The walks brains ask of the terrain (tuning.yaml's `walks`, [`crate::walks`]).

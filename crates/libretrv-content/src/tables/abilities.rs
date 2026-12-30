@@ -1337,15 +1337,6 @@ impl AbilityUses {
         path.starts_with(prefabs) && held.is_some_and(|ally| ally.slot_type == Some(ALLY_SLOT_TYPE))
     }
 
-    /// Sets the cooldown f3 of the self-cast at `path` to `seconds`, a data row's trial value
-    /// (`libretrv_world::flask`): its file value before, `None` when it holds no self-cast.
-    pub fn set_cooldown(&mut self, path: &str, seconds: f64) -> Option<f64> {
-        match &mut self.by_path.get_mut(&prefab_key(path))?.kind {
-            UseKind::SelfCast(cast) => Some(std::mem::replace(&mut cast.cooldown, seconds)),
-            _ => None,
-        }
-    }
-
     /// The picker at `path`, as a begin names it.
     #[must_use]
     pub fn picker(&self, path: &str) -> Option<&Picker> {

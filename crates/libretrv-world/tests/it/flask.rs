@@ -1,6 +1,6 @@
 //! The install's flasks (libretrv_world::flask): their uses load as consuming self-casts with their
 //! charges and worn lists, each drinkable. The random emblem effects' vials are whole, and a data
-//! row sets a use cooldown. Also the census of every ownable vial and emblem, the floating eyes'
+//! row has a vial wait between the drinks it takes by itself. Also the census of every ownable vial and emblem, the floating eyes'
 //! shots read.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -17,7 +17,7 @@ fn flasks_load_and_drink() {
         return;
     };
     let install = libretrv_content::Install::open(&root).unwrap();
-    let (mut uses, _) = AbilityUses::load(&install, &Default::default(), Vec::new()).unwrap();
+    let (uses, mut prefabs) = AbilityUses::load(&install, &Default::default(), Vec::new()).unwrap();
     let cast = |uses: &AbilityUses, path: &str| match uses.get(path).map(|use_| &use_.kind) {
         Some(UseKind::SelfCast(cast)) => Some(cast.clone()),
         _ => None,
@@ -49,15 +49,22 @@ fn flasks_load_and_drink() {
         let vial = path.starts_with("collections/flask/vial_");
         assert!(!vial || worn.effects.contains(&five), "{path}");
     }
-    // The Death-Defying Vial's own cooldown is the file's 0; a row sets it, and one naming no
-    // self-cast is refused.
-    let vial = "collections/flask/vial_auto";
-    assert_eq!(cast(&uses, vial).unwrap().cooldown, 0.0);
-    let rows = BTreeMap::from([(vial.to_owned(), 60.0)]);
-    libretrv_world::flask::use_cooldowns(&mut uses, &rows).unwrap();
-    assert_eq!(cast(&uses, vial).unwrap().cooldown, 60.0);
+    // Neither the Death-Defying Vial's use nor the drink it takes by itself waits in the files; a
+    // row has the latter wait alone, and one naming no such drink is refused.
+    assert_eq!(
+        cast(&uses, "collections/flask/vial_auto").unwrap().cooldown,
+        0.0
+    );
+    let rows = &libretrv_world::data::Data::builtin()
+        .tuning()
+        .flask
+        .auto_cooldowns;
+    let (drinks, &wait) = rows.first_key_value().unwrap();
+    assert_eq!(prefabs.get(drinks).unwrap().apply_cooldown, 0.0);
+    libretrv_world::flask::auto_cooldowns(&mut prefabs, rows).unwrap();
+    assert_eq!(prefabs.get(drinks).unwrap().apply_cooldown, wait);
     let stray = BTreeMap::from([("collections/flask/effect_crit".to_owned(), 60.0)]);
-    assert!(libretrv_world::flask::use_cooldowns(&mut uses, &stray).is_err());
+    assert!(libretrv_world::flask::auto_cooldowns(&mut prefabs, &stray).is_err());
 }
 
 /// What the census allows not to run whole, with the reason: ownable items whose worn chain stops

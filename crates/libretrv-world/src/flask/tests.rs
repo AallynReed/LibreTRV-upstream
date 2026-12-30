@@ -125,8 +125,8 @@ struct Rig {
 }
 
 impl Rig {
-    /// The rig of `uses` and `prefabs`, `rows` its `flask.use_cooldowns` ([`super::use_cooldowns`]).
-    fn new(uses: Vec<AbilityUse>, prefabs: Vec<Prefab>, rows: &[(&str, f64)]) -> Self {
+    /// The rig of `uses` and `prefabs`, `rows` its `flask.auto_cooldowns` ([`super::auto_cooldowns`]).
+    fn new(uses: Vec<AbilityUse>, prefabs: Vec<Prefab>, rows: &[(&str, f32)]) -> Self {
         Self::with(uses, prefabs, rows, |content| content)
     }
 
@@ -134,16 +134,16 @@ impl Rig {
     fn with(
         uses: Vec<AbilityUse>,
         prefabs: Vec<Prefab>,
-        rows: &[(&str, f64)],
+        rows: &[(&str, f32)],
         change: impl FnOnce(WorldContent) -> WorldContent,
     ) -> Self {
         let mut store = Store::open_in_memory().unwrap();
         let blocks = BlockCatalog::from_palette(&palette()).unwrap();
-        let prefabs = Prefabs::from_prefabs(prefabs);
-        let mut abilities = AbilityUses::from_uses(uses).with_readiness(&prefabs);
+        let mut prefabs = Prefabs::from_prefabs(prefabs);
+        let rows: BTreeMap<String, f32> = rows.iter().map(|(k, v)| ((*k).into(), *v)).collect();
+        super::auto_cooldowns(&mut prefabs, &rows).unwrap();
+        let abilities = AbilityUses::from_uses(uses).with_readiness(&prefabs);
         assert!(abilities.drinkable(VIAL));
-        let rows: BTreeMap<String, f64> = rows.iter().map(|(k, v)| ((*k).into(), *v)).collect();
-        super::use_cooldowns(&mut abilities, &rows).unwrap();
         let pool = FuelDef {
             max: 100_000.0,
             mode: FuelMode::Keep,
@@ -294,7 +294,7 @@ fn drink_spends_charge_and_heals() {
 }
 
 #[test]
-fn death_vial_saves_then_cools() {
+fn death_vial_waits_between_its_own_drinks() {
     let worn = [AUTO_USE, EQUIP_COOLDOWN];
     let prefabs = || [vec![drink(0.5, true)], auto_use()].concat();
     // The files' 0: the 5 s equip entry, of the vial's path, stops no automatic drink.
@@ -305,29 +305,46 @@ fn death_vial_saves_then_cools() {
     assert!(saved(&told) && rearmed(&told));
     assert_eq!(spends(&told), [(3.0, 2.0)]);
     assert!(close(rig.health(), 0.5), "{}", rig.health());
-    // A trial of 60 s, as data: the drink starts it, and Q shows it.
-    let mut rig = Rig::new(vec![vial(&worn)], prefabs(), &[(VIAL, 60.0)]);
+    // A row of 60 s: the vial's own drink starts it, and Q has no wait.
+    let mut rig = Rig::new(vec![vial(&worn)], prefabs(), &[(AUTO_USE_EFFECT, 60.0)]);
     rig.wear(0);
-    rig.tick(5_200);
-    assert!(close(rig.cooling(), 0.0));
     let told = rig.lethal(6_000);
     assert!(saved(&told) && rearmed(&told));
     assert_eq!(spends(&told), [(3.0, 2.0)]);
     assert!(close(rig.health(), 0.5));
-    let started = |event: &&WorldEvent| matches!(event, WorldEvent::CooldownStarted { .. });
-    assert!(to(&told, 1).iter().any(started));
-    assert!((59.0..=60.0).contains(&rig.cooling()), "{}", rig.cooling());
-    // 5 s on a lethal blow is saved, from half health, and nothing is drunk; nor by Q.
+    assert!(close(rig.cooling(), 0.0), "{}", rig.cooling());
+    // 5 s on a lethal blow is saved, from half health, and nothing is drunk by itself; Q drinks.
     let told = rig.lethal(11_000);
     assert!(saved(&told) && spends(&told).is_empty());
-    assert!(spends(&rig.q(11_100, 1)).is_empty());
-    assert!(cancelled(&rig.tick(11_400)));
-    // Once the 60 s are up the next save drinks again.
+    let told = rig.q(11_100, 1);
+    assert_eq!(spends(&told), [(2.0, 1.0)]);
+    assert!(rearmed(&told) && rig.health() > 0.49);
+    // Once the 60 s are up the next save drinks again, whatever Q did meanwhile.
     rig.tick(66_100);
-    assert!(close(rig.cooling(), 0.0));
     let told = rig.lethal(67_000);
     assert!(saved(&told) && rearmed(&told));
-    assert_eq!(spends(&told), [(2.0, 1.0)]);
+    assert_eq!(spends(&told), [(1.0, 0.0)]);
+}
+
+#[test]
+fn empty_death_vial_starts_no_wait() {
+    let prefabs = [vec![drink(0.5, true)], auto_use()].concat();
+    let rows = [(AUTO_USE_EFFECT, 60.0)];
+    let mut rig = Rig::new(vec![vial(&[AUTO_USE])], prefabs, &rows);
+    rig.wear(0);
+    let refill = |rig: &mut Rig, by, ms| {
+        let (player, now) = (rig.player, rig.at(ms));
+        let instance = rig.registry.instance_mut(rig.hub).unwrap();
+        instance.sim.change_fuel(player, FLASK_FUEL, by, now);
+    };
+    refill(&mut rig, -3.0, 100);
+    let told = rig.lethal(1_000);
+    assert!(saved(&told) && spends(&told).is_empty());
+    // Filled, it drinks at the next save.
+    refill(&mut rig, 3.0, 1_100);
+    rig.set_health(1.0);
+    let told = rig.lethal(2_000);
+    assert_eq!(spends(&told), [(3.0, 2.0)]);
 }
 
 const CRIT_EMBLEM: &str = "collections/flask/test_effect_crit";

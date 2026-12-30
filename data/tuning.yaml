@@ -268,12 +268,12 @@ gardening:
 walks:
   pops_per_tick: 2048         # most A* pops a world's walks take a tick, a walk past them waiting for the next, where the longest waiting go first, about 0.8 ms of a 40 ms tick at about 0.4 us a pop
 
-# The flask (libretrv_world::flask): a vial's use, by Q or by its own trigger (the Death-Defying Vial's at a death
-# save), waits this many seconds before the next, shown on Q; the official value beside each. While a row is set,
-# the 5 s after a vial or emblem change or a class switch also holds the automatic drink (the save still comes).
+# The flask (libretrv_world::flask): a vial that drinks by itself, by the effect that does it, waits this many seconds
+# from one such drink to the next; the official value beside each. Q never waits for it, nor does it for Q, and the
+# save from death still comes meanwhile. An empty map ({}) takes the wait away.
 flask:
-  use_cooldowns:
-    collections/flask/vial_auto: 60   # a trial; official 0 (0x10E s1.f3 = 0, flask_auto_use s2.f4 = 0.7 to 137 s apart)
+  auto_cooldowns:
+    abilities/equipment/flask_auto_use_effect: 60   # the Death-Defying Vial's; official 0 (saves seen 1.7 to 137 s apart)
 
 # The ore (libretrv_world::adventure::ore). A world's config may give its own (world.ore_node_scale).
 ore:

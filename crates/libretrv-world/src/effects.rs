@@ -1163,8 +1163,11 @@ impl Sim {
                 return;
             }
             EffectDetail::UseSlot { slot_type } => {
-                self.push_step(ask.holder, found, step(Outcome::Ran), now, out);
-                self.use_slot(ask.holder, *slot_type, now, depth, out);
+                out.steps.push(step(Outcome::Ran));
+                // An empty flask starts no wait.
+                if self.use_slot(ask.holder, *slot_type, now, depth, out) {
+                    self.cool(ask.holder, (&key, found), now, true, &mut out.events);
+                }
                 return;
             }
             EffectDetail::Animation(play) => {
@@ -1557,7 +1560,7 @@ impl Sim {
     /// A 0x234's apply on `holder`, a player's or nothing, at `now` (`FUN_1407b5340` ->
     /// `FUN_1407430e0`; [`crate::flask`]). The drinkable item its bar binds at `slot_type` is used
     /// as its 0x10E runs, with no CanBegin and no animation. One charge is consumed, none at 0.
-    /// Then its f2 effects go on as its self-cast's ([`crate::abilities`]).
+    /// Then its f2 effects go on as its self-cast's ([`crate::abilities`]). Says whether it was used.
     fn use_slot(
         &mut self,
         holder: EntityId,
@@ -1565,19 +1568,19 @@ impl Sim {
         now: Instant,
         depth: u8,
         out: &mut Application,
-    ) {
+    ) -> bool {
         let content = Arc::clone(&self.content);
         let abilities = &content.abilities;
         let Some((session, player)) = self.player_of(holder) else {
-            return;
+            return false;
         };
         let bar = player.bar.iter().filter_map(|path| abilities.get(path));
         let mut bound = bar.filter(|item| item.slot_type == Some(slot_type));
         let Some(item) = bound.find(|item| abilities.drinkable(&item.path)) else {
-            return;
+            return false;
         };
         let UseKind::SelfCast(cast) = &item.kind else {
-            return;
+            return false;
         };
         let cooldown = cast.cooldown_with(&item.modifiers);
         // The id of the bar item, which a self-cast's effects take as their source.
@@ -1585,10 +1588,10 @@ impl Sim {
         let id = worn.map(|worn| worn.item);
         if cooldown > 0.0 && !player.cooldowns().ready(&item.path) {
             trace!(%holder, "a slot use while its item cools down; nothing drunk");
-            return;
+            return false;
         }
         if !self.consume(holder, &item.path, now, depth, out) {
-            return;
+            return false;
         }
         if cooldown > 0.0
             && let Some(player) = self.players.get_mut(&session)
@@ -1626,6 +1629,7 @@ impl Sim {
         for effect in &cast.effects {
             self.apply_step(ask, effect, Via::Applier, now, depth + 1, out);
         }
+        true
     }
 
     /// [`WorldEvent::ObjectiveChanged`] of `change` to `holder`'s player; nothing for another
