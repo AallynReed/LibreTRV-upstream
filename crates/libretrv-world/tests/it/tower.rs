@@ -309,28 +309,35 @@ fn hard_floor_plans_three_dungeons() {
     }
 }
 
-/// A Titan's Normal and Ultra numbers grow from its Hard row as an ordinary mob's do in
-/// mob_tiers.yaml. Health grows by its health column and stat 12 by its outgoing column. The
-/// captured Hard row holds at its own level.
+/// A Titan's numbers at its floor's Normal and Hard levels are the recorded ones. An Ultra one's grow
+/// from Hard's as an ordinary mob's do in mob_tiers.yaml. Each is health, outgoing (12), stability (6).
 #[test]
-fn titan_stats_follow_zone_curve() {
+fn titan_numbers_are_the_seen_levels() {
     use libretrv_world::combat::OUTGOING_DAMAGE;
     let numbers = &TowerData::builtin().titan_stats;
     let tiers = libretrv_world::data::Data::builtin().mob_tiers();
-    let walker = "npc/shadowtitan/spikewalker";
-    let row = &numbers.rows[walker];
-    let at = |level| {
-        let at = numbers.at(tiers, walker, level).unwrap();
-        (at.health, at.stats[&OUTGOING_DAMAGE])
+    let at = |prefab: &str, level| {
+        let prefab = format!("npc/shadowtitan/{prefab}");
+        let at = numbers.at(tiers, &prefab, level).unwrap();
+        (at.health, at.stats[&OUTGOING_DAMAGE], at.stats[&6])
     };
-    assert_eq!(at(row.level), (row.health, row.outgoing));
-    // Its row is level 9's (450,000 health, 415 outgoing): Normal's level 4 is 12,500 and 17.3,
-    // Ultra's level 12 13,000,000 and 6,000.
-    let near = |(health, outgoing): (f64, f32), want: (f64, f32)| {
-        (health - want.0).abs() <= 1.0 && (outgoing - want.1).abs() < 1e-2
-    };
-    assert!(near(at(4), (5_831_250.0, 37.83)), "{:?}", at(4));
-    assert!(near(at(12), (6_064_500_000.0, 13_120.48)), "{:?}", at(12));
+    for (titan, level, seen) in [
+        ("spikewalker", 4, (933_000.0, 28.545, 7_241.29)),
+        ("spikewalker", 9, (209_925_000.0, 907.5, 21_621.88)),
+        ("spikewalker_minion_spikebot", 4, (36_000.0, 17.3, 7_170.29)),
+        ("prophet", 4, (939_000.0, 32.87, 7_241.29)),
+        ("pinatagod", 6, (4_695_000.0, 108.756, 10_300.99)),
+        ("hydra", 7, (31_300_000.0, 342.0, 12_544.77)),
+        ("hydra_snake", 7, (1_200_000.0, 180.0, 12_421.77)),
+        ("dreadnought", 8, (31_300_000.0, 342.0, 12_544.77)),
+        ("luna", 8, (213_900_000.0, 960.0, 42_819.76)),
+    ] {
+        assert_eq!(at(titan, level), seen, "{titan} at {level}");
+    }
+    // Hard's level 9 is 450,000 health and 415 outgoing in the tiers, Ultra's 12 13,000,000 and 6,000.
+    let (health, outgoing, _) = at("spikewalker", 12);
+    assert_eq!(health, 6_064_500_000.0);
+    assert!((outgoing - 13_120.48).abs() < 1e-2, "{outgoing}");
 }
 
 /// Whether the cell of `at` in room `room` of `pads`, and the one above it, hold no solid block.
