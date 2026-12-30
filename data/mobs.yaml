@@ -365,7 +365,8 @@ roster:
   - {name: crab_depths_water, prefab: npc/depths/crab_depths_water}
   - {name: fae_depths_water, prefab: npc/depths/fae_depths_water, attack_state: shootattack}
   - {name: floateye_depths_water, prefab: npc/depths/floateye_depths_water, attack_state: shootattack}
-  # Sundered Uplands five-star dungeon Boss Room bosses (prime waves 2, 3, 5, 7, ...).
+  # The Uplands' five-star dungeons' (data/five_star.yaml): their bosses and their swarms' one creature.
+  - {name: foxspirit_radiantfish, prefab: npc/giantlands/foxspirit_radiantfish}
   - {name: lobster_giantlands, prefab: npc/giantlands/lobster_giantlands}
   - {name: luna_stars, prefab: npc/giantlands/luna_stars}
   - {name: dream_monster_ultra, prefab: npc/giantlands/dream_monster_ultra}
