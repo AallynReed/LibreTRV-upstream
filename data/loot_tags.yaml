@@ -75,11 +75,14 @@ dungeonchest:
   - {zones: [5, 6], items: {item/lootbox/gearcrafting: [1, 2]}, odds: [58, 18]}
   - {zones: [7, 14], items: {item/lootbox/gearcrafting: [2, 3]}, odds: [14201, 2589]}
   - {zones: [15, 15], items: {item/lootbox/gearcrafting: [4, 5]}, odds: [21, 18]}
-  # Gem boxes: 72 of 210 shares with a generic one, at a factor of 1.35 to 10; two of the world's colour and one roll of
-  # the generic in 33 shares of coloured worlds (24 of them).
+  # Gem boxes: 72 of 210 shares with a generic one, at a factor of 1 to 10. In a coloured world one of the world's, a
+  # second in the Skylands', the Drowned World's and the Igneous Islands' (33 of 33, and none of 65 on Geode), and one
+  # roll of the generic.
   - {zones: [4, 15], coloured: false, per_unit: 7, gem_box: [1, 1]}
   - {zones: [4, 15], coloured: false, per_unit: 7, gem_box: [1, 1]}
-  - {zones: [4, 15], coloured: true, gem_box: [2, 2]}
+  - {zones: [4, 15], coloured: true, gem_box: [1, 1]}
+  - {zones: [4, 15], table: LootTable_World_Curselands, gem_box: [1, 1]}
+  - {zones: [4, 15], table: LootTable_World_Drowned, gem_box: [1, 1]}
   - {zones: [4, 15], coloured: true, per_unit: 7, generic: true, gem_box: [1, 1]}
   # Uber 12, as the lairs': 32 shares in coloured worlds; 7, and 15 of the Surfaced Depths Caches, in Long Shade.
   - {zones: [15, 15], coloured: true, items: {item/crafting/runekeyfragment: [3, 9]}, step: 2, odds: [10, 11, 7, 4]}

@@ -6059,6 +6059,7 @@ impl Sim {
             return Vec::new();
         }
         events.extend(self.summons_leave(now));
+        events.extend(self.burst_due(now));
         events.extend(self.born_health(now));
         let (players, lured) = self.quarry();
         // Whom each brain that looks for a target at this tick may take, the first valid
