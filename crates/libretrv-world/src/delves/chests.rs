@@ -105,6 +105,7 @@ pub struct ChestsData {
     pub warpseed: Counted,
     pub trophy_case: ByChest,
     pub banner: ByChestPrefix,
+    pub path_unlock: ByChestPrefix,
     pub boss_unlock: BossBanner,
     pub boss_banner: BossBanner,
     pub finds: Vec<Find>,
@@ -122,6 +123,9 @@ pub struct Find {
     /// The least depth it is found at.
     #[serde(default)]
     pub from: u32,
+    /// The greatest depth it is found at; any when left out.
+    #[serde(default)]
+    pub to: Option<u32>,
     pub standard: f32,
     pub heavy: f32,
     /// How many, evenly from the first to the last.
@@ -237,6 +241,24 @@ pub struct ByChestPrefix {
     pub prefix: String,
     pub standard: f32,
     pub heavy: f32,
+    /// The most a hit gives, from one on, each as often.
+    #[serde(default = "single")]
+    pub most: Most,
+}
+
+/// [`ByChestPrefix::most`], by the chest.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Most {
+    pub standard: u32,
+    pub heavy: u32,
+}
+
+fn single() -> Most {
+    Most {
+        standard: 1,
+        heavy: 1,
+    }
 }
 
 /// The boss's own item, `prefix` + its prefab's tail, at a percent.
@@ -528,16 +550,25 @@ pub(crate) fn chest_items(
         for find in &chests.finds {
             let here = find.biomes.is_empty() || find.biomes.iter().any(|b| b == roll.biome);
             let hit = dice.unit() * 100.0 < at(find.standard, find.heavy);
-            if here && roll.depth >= find.from && hit {
+            let deep = roll.depth >= find.from && find.to.is_none_or(|to| roll.depth <= to);
+            if here && deep && hit {
                 let [low, high] = find.count;
                 let more = dice.below(i64::from(high.saturating_sub(low)) + 1);
                 stacks.push((find.item.as_str(), low + u32::try_from(more).unwrap_or(0)));
             }
         }
-        let banner = &chests.banner;
-        let part = (dice.unit() * 100.0 < at(banner.standard, banner.heavy))
-            .then(|| one_under(content, &banner.prefix, &mut dice))
-            .flatten();
+        let mut parts = Vec::new();
+        for own in [&chests.banner, &chests.path_unlock] {
+            if dice.unit() * 100.0 < at(own.standard, own.heavy) {
+                let most = if heavy {
+                    own.most.heavy
+                } else {
+                    own.most.standard
+                };
+                let count = 1 + dice.below(i64::from(most.max(1)));
+                parts.extend((0..count).filter_map(|_| one_under(content, &own.prefix, &mut dice)));
+            }
+        }
         let tail = roll.boss.rsplit('/').next().unwrap_or(roll.boss);
         let own = [&chests.boss_banner, &chests.boss_unlock].map(|own| {
             (dice.unit() * 100.0 < own.chance)
@@ -545,7 +576,8 @@ pub(crate) fn chest_items(
                 .filter(|path| content.items.get(path).is_some())
         });
         items.extend(
-            part.into_iter()
+            parts
+                .into_iter()
                 .chain(own.into_iter().flatten())
                 .map(|item| ItemStack::new(item, 1)),
         );
