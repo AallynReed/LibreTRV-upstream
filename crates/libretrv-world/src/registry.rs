@@ -3051,6 +3051,35 @@ impl Registry {
         Ok(start.expanded(start.bag_slots(grown.as_ref()), count))
     }
 
+    /// Which personal chests, in [`ContainerKind::PERSONAL_CHESTS`] order, are open to `account`:
+    /// the free ones and those its `profile_meta` extra records ([`new_start::CHESTS_KEY`]). The
+    /// first time an account is asked for, those that hold something are recorded: all six were
+    /// free once, and nobody loses what is in one.
+    pub fn open_chests(
+        &mut self,
+        store: &mut Store,
+        account: AccountId,
+    ) -> Result<[bool; 6], WorldError> {
+        let recorded = store.profile().extra(account, new_start::CHESTS_KEY)?;
+        let recorded = recorded.and_then(|kept| serde_json::from_value::<Vec<usize>>(kept).ok());
+        if let Some(more) = recorded {
+            return Ok(new_start::chests_with(&more));
+        }
+        self.write_items(store, account)?;
+        let rows = store.items().load(account)?;
+        let held = |kind: &ContainerKind| rows.iter().any(|row| row.container == kind.index());
+        let more: Vec<usize> = (ContainerKind::PERSONAL_CHESTS.iter().zip(1..))
+            .filter(|(kind, _)| held(kind))
+            .map(|(_, number)| number)
+            .collect();
+        let open = new_start::chests_with(&more);
+        let kept = serde_json::json!(new_start::chests_beside_free(open));
+        store
+            .profile()
+            .set_extras(account, &[(new_start::CHESTS_KEY, &kept)])?;
+        Ok(open)
+    }
+
     /// The active class `account` has stored (`profile_meta.active_class_id`), else the default
     /// class: the class its player joins in.
     pub fn stored_class(
@@ -3107,6 +3136,12 @@ impl Registry {
             }
             None => (layout, starter.to_vec()),
         };
+        let open = self.open_chests(store, account)?;
+        for (kind, open) in ContainerKind::PERSONAL_CHESTS.into_iter().zip(open) {
+            if let Some(chest) = layout.container_mut(kind) {
+                chest.set_open(open);
+            }
+        }
         let rows = store.items().load(account)?;
         if rows.is_empty() {
             let mut given = InventoryUpdate::default();
