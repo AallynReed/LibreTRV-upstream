@@ -1366,7 +1366,7 @@ impl Instance {
     fn flowable(&self, pos: BlockPos, liquids: &Liquids) -> Option<Cell> {
         let free = pos.is_in(&self.config().bounds)
             && self.object_at(pos).is_none()
-            && self.protection_at(pos).is_none();
+            && !self.is_protected(pos);
         let base = self.own_cell(pos).filter(|_| free)?;
         let liquid = liquids.of(base.kind);
         let open = liquid.is_some_and(|liquid| !liquids.row(liquid).stands_at(base));
