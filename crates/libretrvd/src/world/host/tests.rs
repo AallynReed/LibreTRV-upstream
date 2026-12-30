@@ -2650,6 +2650,7 @@ mod contests;
 mod conveyance;
 mod counters;
 mod crafting;
+mod ctf;
 mod daily_bonus;
 mod deals;
 mod delve_devices;

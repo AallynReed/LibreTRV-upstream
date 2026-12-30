@@ -1200,7 +1200,8 @@ pub struct PvpReport {
     pub map: String,
     /// Where it is: `lobby`, `starting`, `playing`, `over` or `going home`.
     pub phase: String,
-    /// The kills that win.
+    /// The points that win at once: kills in a deathmatch, those of flags in Capture the Flag; 0 when only the
+    /// time ends it.
     pub kills: u32,
     /// Its longest play, in seconds.
     pub seconds: u32,
@@ -1219,6 +1220,9 @@ pub struct PvpPlayer {
     pub kills: u32,
     /// Its deaths.
     pub deaths: u32,
+    /// Its points: its kills in a deathmatch, those of its flags in Capture the Flag.
+    #[serde(default)]
+    pub points: i64,
 }
 
 /// Result of `tome.set`: the tome bars in this week.

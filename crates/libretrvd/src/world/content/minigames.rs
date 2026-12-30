@@ -18,6 +18,9 @@ const MINIGAMES_YAML: &str = include_str!("../../../../../data/minigames.yaml");
 /// trvd is given is its `poi` folder (`world.dungeon_archive`).
 const MAP_FOLDER: &str = "poi/";
 
+/// The beginning of the archive's PvP maps' names.
+const PVP_MAPS: &str = "e_g_pvp_";
+
 /// data/minigames.yaml (the file's comments say what each row does).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -74,15 +77,19 @@ pub struct PvpData {
     pub modes: BTreeMap<String, PvpMode>,
     /// The map a match takes when the admin names none.
     pub map: String,
-    /// The players a match needs to start.
-    pub min_players: usize,
+    /// Capture the Flag's rules.
+    pub flags: PvpFlags,
+    /// The power-ups.
+    pub powerups: PvpPowerups,
+    /// The public queue.
+    pub queue: PvpQueueRules,
     /// The TRV mastery the hub portal asks.
     pub mastery: u32,
     /// The cell of the hub's portal while a match's lobby takes players.
     pub portal_at: [i32; 3],
     /// How long an opened match's lobby waits for its first player.
     pub open_s: f64,
-    /// How long the lobby takes players from its first, then until enough are in.
+    /// How long the lobby takes players once its mode's `min` are in.
     pub lobby_s: f64,
     /// How often the lobby tells its players its line.
     pub waiting_every_s: f64,
@@ -96,8 +103,16 @@ pub struct PvpData {
     pub play_s: f64,
     /// The warning before the time is up.
     pub warning_s: f64,
+    /// The least time left of a match that still takes players, in seconds.
+    pub late_s: f64,
+    /// The least time in a match's play that its end pays, in seconds.
+    pub least_s: f64,
     /// After the end, when the players go back to the hub.
     pub exit_s: f64,
+    /// How long a dead player waits before it may come back.
+    pub respawn_s: f64,
+    /// The points of a death nobody else dealt, in a match of kills.
+    pub suicide: i64,
     /// The Battle XP sources a match's end pays.
     #[serde(default)]
     pub xp: PvpXp,
@@ -113,8 +128,8 @@ pub struct PvpData {
     /// two players (`crate::travel`'s `Destination::Private` carries a pair).
     #[serde(default)]
     pub private: BTreeMap<String, String>,
-    /// The teams' colours, team 0 first.
-    pub colours: Vec<u32>,
+    /// The teams of a team match, team 0 first.
+    pub sides: Vec<PvpSide>,
     /// The colour of a player on a team of its own.
     pub lone_colour: u32,
 }
@@ -129,8 +144,42 @@ pub struct PvpTeam {
     pub invite_s: f64,
 }
 
-/// The Battle XP of [`PvpData`]: the PvP track's sources (`KMetaExperienceType`) of a win and
-/// a loss; none, 0, pays nothing.
+/// How a team of [`PvpData`] shows.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PvpSide {
+    /// Its name, a key.
+    pub name: String,
+    /// Its colour, `0xRRGGBBAA`.
+    pub colour: u32,
+    /// The effect behind its players, empty for none.
+    pub trail: String,
+}
+
+/// The rules of Capture the Flag's flags.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PvpFlags {
+    /// The points of a flag brought home.
+    pub points: ByFlag<i64>,
+    /// How long after it a flag of the kind stands again, in seconds.
+    pub back_s: ByFlag<f64>,
+    /// How long a loose flag lies untouched before it goes home, in seconds.
+    pub loose_s: f64,
+    /// The radius round a flag's middle whose touch takes it.
+    pub touch: f32,
+}
+
+/// A value of a team's flag and of the neutral one.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ByFlag<T> {
+    pub team: T,
+    pub neutral: T,
+}
+
+/// The Battle XP of [`PvpData`]: the PvP track's sources (`KMetaExperienceType`) of a win, a loss
+/// and an idle player; none, 0, pays nothing.
 #[derive(Debug, Clone, Copy, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PvpXp {
@@ -138,6 +187,8 @@ pub struct PvpXp {
     pub win: i64,
     /// Every other player's.
     pub loss: i64,
+    /// A player's who did no damage and took no flag, a winner's too.
+    pub idle: i64,
 }
 
 /// The placement claims of [`PvpData`], each a claim key; an empty one pays nothing.
@@ -179,8 +230,49 @@ pub struct PvpMode {
     pub teams: usize,
     /// The most players.
     pub capacity: usize,
-    /// The kills, of a player or a team, that win.
-    pub kills: u32,
+    /// The players its lobby's clock waits for.
+    pub min: usize,
+    /// The points, of a player or a team, that win at once; 0 for none.
+    pub goal: u32,
+    /// Whether it is Capture the Flag ([`PvpFlags`]).
+    #[serde(default)]
+    pub flags: bool,
+    /// Whether its lobby waits `lobby_s` for more players once `min` are in.
+    #[serde(default = "waits")]
+    pub waits: bool,
+}
+
+const fn waits() -> bool {
+    true
+}
+
+/// The power-ups of [`PvpData`].
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PvpPowerups {
+    /// What stands at the tags.
+    pub cube: String,
+    /// The consumables one may be, each with the effect of its use.
+    pub items: BTreeMap<String, String>,
+    /// How long after one is taken the next stands there, in seconds.
+    pub back_s: f64,
+    /// The radius round one whose touch takes it.
+    pub touch: f32,
+}
+
+/// The public queue of [`PvpData`] (`crate::pvp_queue`).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PvpQueueRules {
+    /// The hub's portal whose use queues, and its cell.
+    pub portal: String,
+    pub portal_at: [i32; 3],
+    /// The modes a match of it is drawn from.
+    pub modes: Vec<String>,
+    /// How long the queue waits for more players than its smallest match needs, in seconds.
+    pub gather_s: f64,
+    /// How long it takes nobody who left a match early, in seconds.
+    pub leaver_s: f64,
 }
 
 impl PvpData {
@@ -192,21 +284,31 @@ impl PvpData {
             Some("a match's warning must come within its play")
         } else if self.announce_s > self.spawn_s || self.waiting_every_s <= 0.0 {
             Some("a match's announcement must come before its spawn")
-        } else if self.min_players < 2 || self.open_s <= 0.0 {
-            Some("a match needs two players and some time to find them")
+        } else if self.open_s <= 0.0 || self.respawn_s < 0.0 || !self.respawn_s.is_finite() {
+            Some("a match needs some time to find its players, and a respawn wait of 0 or more")
+        } else if self.least_s > self.late_s {
+            Some("who still gets into a match must have the time its end pays")
+        } else if self.flags.touch <= 0.0 || self.flags.loose_s <= 0.0 {
+            Some("a flag must be touched from somewhere and lie loose for a while")
         } else if (self.private.values())
             .any(|mode| self.modes.get(mode).is_none_or(|mode| mode.capacity != 2))
             || self.team.size < 2
         {
             Some("a private queue needs a mode of two players, a team two players")
+        } else if self.queue.modes.is_empty()
+            || (self.queue.modes.iter()).any(|mode| !self.modes.contains_key(mode))
+        {
+            Some("the queue needs modes, each one of `modes`")
         } else if (self.modes.values()).any(|mode| {
-            mode.teams > self.colours.len()
+            mode.teams > self.sides.len()
                 || mode.teams == 1
-                || mode.capacity < self.min_players
-                || mode.kills == 0
+                || mode.min < 2
+                || mode.capacity < mode.min
+                || (mode.flags && mode.teams < 2)
         }) {
             Some(
-                "a mode needs no team or 2 or more with colours, room for a match and kills to win",
+                "a mode needs no team or 2 or more of `sides`, two players or more with room for \
+                 them, and teams for its flags",
             )
         } else {
             None
@@ -282,6 +384,8 @@ pub struct Minigames {
     pub data: MinigamesData,
     games: BTreeMap<String, Game>,
     root: PathBuf,
+    /// The archive's PvP maps, by file stem.
+    pvp_maps: Vec<String>,
 }
 
 impl Minigames {
@@ -338,6 +442,7 @@ impl Minigames {
             data: data.clone(),
             games,
             root: root.to_owned(),
+            pvp_maps: pvp_maps(root),
         }
     }
 
@@ -346,6 +451,12 @@ impl Minigames {
     #[must_use]
     pub fn pvp_map(&self, map: &str) -> Option<PathBuf> {
         map_file(&self.root, map)
+    }
+
+    /// The archive's PvP maps, by file stem, in order.
+    #[must_use]
+    pub fn pvp_maps(&self) -> &[String] {
+        &self.pvp_maps
     }
 
     /// The game of the challenge `key`, in any case.
@@ -367,6 +478,19 @@ impl Minigames {
             .values()
             .any(|game| game.portal.eq_ignore_ascii_case(path))
     }
+}
+
+/// The file stems of the PvP maps in the archive's `poi` folder `root`, in order.
+fn pvp_maps(root: &Path) -> Vec<String> {
+    let files = std::fs::read_dir(root).into_iter().flatten().flatten();
+    let stems = files.filter_map(|file| {
+        let name = file.file_name().into_string().ok()?;
+        let stem = name.strip_suffix(".blueprint")?;
+        stem.starts_with(PVP_MAPS).then(|| stem.to_owned())
+    });
+    let mut stems: Vec<String> = stems.collect();
+    stems.sort_unstable();
+    stems
 }
 
 /// The archive file of the map path `map` under the archive's `poi` folder `root`, when it is

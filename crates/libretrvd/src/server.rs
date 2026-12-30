@@ -401,6 +401,7 @@ pub struct ServerBuilder {
     /// The dungeon archive's `poi` folder the coin games' maps are read from
     /// (`world.dungeon_archive`).
     minigame_archive: Option<PathBuf>,
+    minigame_data: Option<crate::world::content::MinigamesData>,
     relaying: Relaying,
     budget: Option<Budget>,
     /// Where the accounting keeps its day totals (beside `store.db_path`); `None` keeps none.
@@ -518,6 +519,7 @@ impl ServerBuilder {
             budget: None,
             traffic_file: None,
             minigame_archive: None,
+            minigame_data: None,
             auth: crate::identity::AuthSettings::default(),
             data_dir: None,
             reload_from: None,
@@ -1001,6 +1003,13 @@ impl ServerBuilder {
     #[must_use]
     pub fn minigame_archive(mut self, root: PathBuf) -> Self {
         self.minigame_archive = Some(root);
+        self
+    }
+
+    /// The rules the coin games and matches run by in place of data/minigames.yaml's: a test's shorter times.
+    #[must_use]
+    pub fn minigame_data(mut self, data: crate::world::content::MinigamesData) -> Self {
+        self.minigame_data = Some(data);
         self
     }
 
@@ -1633,7 +1642,8 @@ impl ServerBuilder {
         let served = libretrv_world::ServedWorlds::default();
         // Once, so its warnings are logged once. The coin games run only on the archive's maps.
         let minigames = self.minigame_archive.as_ref().map(|root| {
-            let data = crate::world::content::MinigamesData::builtin();
+            let builtin = crate::world::content::MinigamesData::builtin();
+            let data = self.minigame_data.as_ref().unwrap_or(builtin);
             let made = crate::world::content::Minigames::new(
                 data,
                 root,
@@ -1654,6 +1664,7 @@ impl ServerBuilder {
         ));
         let challenge_override: Arc<Mutex<crate::world::content::Override>> = Arc::default();
         let pvp_open: Arc<Mutex<Option<crate::world::host::OpenMatch>>> = Arc::default();
+        let pvp_queue: Arc<Mutex<crate::pvp_queue::PvpQueue>> = Arc::default();
         let telemetry = Telemetry::new(self.telemetry.clone(), self.build_profile.clone());
         // The live clubs, one book for the club service and every world host (crate::clubs).
         let club_data = content.data.clubs().clone();
@@ -1697,6 +1708,7 @@ impl ServerBuilder {
             schedule: Arc::clone(&schedule),
             challenge_override: Arc::clone(&challenge_override),
             pvp_open: Arc::clone(&pvp_open),
+            pvp_queue: Arc::clone(&pvp_queue),
             live_events,
             minigames: minigames.clone(),
             telemetry: Arc::clone(&telemetry),
@@ -1928,6 +1940,7 @@ impl ServerBuilder {
             challenge_override,
             open_minigame: Mutex::new(None),
             pvp_open,
+            pvp_queue,
             assignments: Mutex::new(std::collections::HashMap::new()),
             left_worlds: Mutex::new(std::collections::HashMap::new()),
             next_conn: AtomicU64::new(1),
@@ -1966,6 +1979,7 @@ impl ServerBuilder {
         crate::travel::watch_worlds(&shared);
         crate::tower::serve(&shared, asked);
         crate::delves::serve(&shared, delves_asked);
+        crate::pvp_queue::serve(&shared);
         crate::travel::serve_trips(&shared, trips_asked);
         crate::clubs::serve_posts(&shared, club_posts_asked);
         crate::clubs::serve_fixture_news(&shared, club_news_heard);
@@ -2312,6 +2326,8 @@ pub(crate) struct Shared {
     /// The PvP match whose lobby the hub's portal leads to, one cell for every host
     /// (`crate::world::host::pvp`).
     pub(crate) pvp_open: Arc<Mutex<Option<crate::world::host::OpenMatch>>>,
+    /// The players waiting for a PvP match (`crate::pvp_queue`).
+    pub(crate) pvp_queue: Arc<Mutex<crate::pvp_queue::PvpQueue>>,
     /// The worlds `world.assign` sends accounts' logins to, in memory only
     /// ([`Shared::assigned`]).
     assignments: Mutex<std::collections::HashMap<AccountId, WorldId>>,

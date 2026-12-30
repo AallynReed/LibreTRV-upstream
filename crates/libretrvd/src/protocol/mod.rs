@@ -108,16 +108,16 @@ pub(crate) use entities::no_ride_update;
 pub(crate) use entities::walk_slow;
 pub use entities::{
     ACTIVATION_DELAY, CLASS_COMPONENT, COLLISION_MASK, DEAD_COLLISION_MASK, DEAD_HIDE_MASK,
-    FISHING_STATE_COMPONENT, HEALTH_COMPONENT, MOB_MOTION_COMPONENT, MOB_TEAM, MobState,
-    MountState, RESPAWN_COLLISION_MASK, TOMBSTONE_PREFAB, TRANSFORM_COMPONENT, ally_activation,
-    ally_pace, asset_spawn, build_mode_update, bullet_spawn_of, cell_origin, conveyance_component,
-    conveyance_update, death_update, entity_update, fixture_slot_update, flight_quaternion,
-    head_scale_update, health_component, health_update, hide_mask_component, hide_mask_update,
-    input_update, locomotion_state, mob_cast, mob_healed, mob_healing, mob_locomotion,
-    mob_motion_component, mob_pace, mob_state, mob_transform_component, object_activation,
-    object_despawn, object_spawn, placed_object_position, placed_object_spawn, placed_object_yaw,
-    player_full_data_of, player_removed, respawn_gate_open, transform_component, transform_update,
-    walker_state, yaw_quaternion, zlib_unfinished,
+    FISHING_STATE_COMPONENT, HEALTH_COMPONENT, MATCH_TOMBSTONE_PREFAB, MOB_MOTION_COMPONENT,
+    MOB_TEAM, MobState, MountState, RESPAWN_COLLISION_MASK, TOMBSTONE_PREFAB, TRANSFORM_COMPONENT,
+    ally_activation, ally_pace, asset_spawn, build_mode_update, bullet_spawn_of, cell_origin,
+    conveyance_component, conveyance_update, death_update, entity_update, fixture_slot_update,
+    flight_quaternion, head_scale_update, health_component, health_update, hide_mask_component,
+    hide_mask_update, input_update, locomotion_state, mob_cast, mob_healed, mob_healing,
+    mob_locomotion, mob_motion_component, mob_pace, mob_state, mob_transform_component,
+    object_activation, object_despawn, object_spawn, placed_object_position, placed_object_spawn,
+    placed_object_yaw, player_full_data_of, player_removed, respawn_gate_open, transform_component,
+    transform_update, walker_state, yaw_quaternion, zlib_unfinished,
 };
 pub(crate) use entities::{
     ALLY_TAG, BulletSpawn, CONVEYANCE_COMPONENT, CONVEYANCE_HIDE_REASON, EQUIPMENT_COMPONENT,
@@ -125,8 +125,8 @@ pub(crate) use entities::{
     TURRET_SHOOT, WINGS_KIND, WINGS_SLOT, alive_update, ally_spawn, conveyance_body,
     conveyance_kind, death_save_update, facing_update, liquid_update, minion_target, mob_awoke,
     mob_position, mob_state_on, placed_object_spawn_with, predicted_spawn_of, prism_spawn,
-    prop_spawn, respawn_gate_held, respawn_gate_reset, scale_update, slot_hide_update,
-    standing_state, tombstone_spawn,
+    prop_spawn, respawn_gate_held, respawn_gate_opens, respawn_gate_reset, scale_update,
+    slot_hide_update, standing_state, tombstone_spawn,
 };
 pub(crate) use entities::{Size, size_update};
 pub(crate) use entities::{lock_update, loot_item_spawn, open_portal_spawn, vault_spawn};

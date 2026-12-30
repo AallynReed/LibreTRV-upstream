@@ -1804,6 +1804,27 @@ pub const BEGIN_GAME: &str = "BeginGame";
 pub const TIME_WARNING: &str = "TimeWarning";
 /// A minigame's end, `TeamVictory (int64 team)` on each player's entity, to every player.
 pub const TEAM_VICTORY: &str = "TeamVictory";
+/// Capture the Flag's events, `(int64 flag)` on a player's entity (seen, 7 matches): a flag stands or lies
+/// there, told on every player; one was taken up, lost, sent home or brought, on who did it.
+pub const FLAG_SPAWNED: &str = "FlagSpawned";
+/// See [`FLAG_SPAWNED`].
+pub const FLAG_PICKED_UP: &str = "FlagPickedUp";
+/// See [`FLAG_SPAWNED`].
+pub const FLAG_DROPPED: &str = "FlagDropped";
+/// See [`FLAG_SPAWNED`].
+pub const FLAG_RETURNED: &str = "FlagReturned";
+/// See [`FLAG_SPAWNED`].
+pub const FLAG_CAPTURED: &str = "FlagCaptured";
+/// `(string)`, "" always, on the own player's 0x36E: what power-up it holds changed (seen 39 times).
+pub const NOTIFY_POWERUP_CHANGE: &str = "NotifyPowerupChange";
+/// Field 4 of [`NOTIFY_POWERUP_CHANGE`].
+pub const POWERUP_COMPONENT_ID: u32 = component(NOTIFY_POWERUP_CHANGE);
+/// Where the power-ups' consumables live; their uses go to the world host (`powerups`).
+pub const POWERUP_PREFIX: &str = "pvp/pvp_consumable_";
+/// A match's kill line, `(int64 dead, int64 killer, int, int)` on the scoreboard service. The killer is 0 for
+/// nobody's; the first int is 0 a player's kill, 1 a death nobody dealt, 2 a fall (seen 149 times); the second
+/// one's meaning is unknown.
+pub const ON_DEATH_MESSAGE: &str = "OnDeathMessage";
 /// Field 4 of the minigame announcer's events: its component on the player's entity, 0x2B2's
 /// index (the set's component of `Waiting`).
 pub const ANNOUNCER_COMPONENT_ID: u32 = component(WAITING);
@@ -1841,6 +1862,15 @@ pub const SHOW_DEATH_UI: &str = "ShowDeathUI";
 pub const DEATH_UI_COMPONENT_ID: u32 = component(SHOW_DEATH_UI);
 /// Field 4 of `ResetParticles` (0x248's index).
 pub const PVP_STATE_COMPONENT_ID: u32 = component(RESET_PARTICLES);
+/// The client's key for a PvP match, `()` on its own 0x248: into the public queue (seen once, answered by the notice
+/// [`PVP_QUEUED`] and 0x7D6 f0).
+pub const REQUEST_PVP_SESSION: &str = "RequestPVPSession";
+/// The queue's notice (seen 4 times).
+pub const PVP_QUEUED: &str = "$Matchmaker_PvP_Queued";
+/// The queue's answer to who left a match early, `{0}` the minutes it still waits (the install's text; not seen).
+pub const PVP_LEFT_EARLY: &str = "$Matchmaker_LeftPVPMatchEarly";
+/// The queue's answer to who can't queue where it is: "Unable to queue for PVP, please try again later" (as before).
+pub const PVP_NOT_NOW: &str = "$Matchmaker_ExceededAfkThreshold_Fallback";
 
 // The client's own flags and its relays (`crate::world::host`'s `prefs` module)
 

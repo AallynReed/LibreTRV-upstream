@@ -5,8 +5,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::hash::BuildHasherDefault;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use libretrv_content::kiwi::Cell;
 use libretrv_content::tables::{DamageInfo, Modifier, SPROUT_KIND};
 use libretrv_store::{
     Aabb, AccountId, Actor, AreaId, AuditRecord, ItemRow, NewObject, NewWorld, ObjectId,
@@ -5508,6 +5509,23 @@ impl Registry {
             .respawn(session, now)
     }
 
+    /// The effect `effect` over `session`'s player at `now`, as an item it uses applies it: a match's power-up.
+    pub fn give_effect(&mut self, session: SessionId, effect: &str, now: Instant) -> Vec<Outgoing> {
+        let Ok(instance) = self.located_mut(session) else {
+            return Vec::new();
+        };
+        let Some(holder) = instance
+            .sim
+            .players
+            .get(&session)
+            .map(|player| player.entity)
+        else {
+            return Vec::new();
+        };
+        let who = (holder, holder, None);
+        instance.apply_effect(who, effect, crate::effects::Via::Applier, now)
+    }
+
     /// `session`'s player's click at `now` on the icon of its effect `effect`
     /// (`Instance::click_off`): what that tells every player of its world; nothing when it is in
     /// no world.
@@ -6935,6 +6953,25 @@ impl Registry {
         if let Some(instance) = self.instances.get_mut(&world) {
             instance.set_pvp(on);
         }
+    }
+
+    /// The dead of `world` may come back `after` their deaths, a PvP match's; `None` for the world's usual wait.
+    pub fn hold_respawns(&mut self, world: WorldId, after: Option<Duration>) {
+        if let Some(instance) = self.instances.get_mut(&world) {
+            instance.respawn_after = after;
+        }
+    }
+
+    /// Shows `cell` at `pos` of `world` in place of its block to those there and those who come
+    /// ([`Instance::set_anchor`]), or the block again for `None`: a match's capture block.
+    pub fn show_cell(
+        &mut self,
+        world: WorldId,
+        pos: BlockPos,
+        cell: Option<Cell>,
+    ) -> Vec<Outgoing> {
+        let instance = self.instances.get_mut(&world);
+        instance.map_or_else(Vec::new, |instance| instance.set_anchor(pos, cell))
     }
 
     /// The player or mob whose chain the entity `entity` of `world` is (a turret's bullet its

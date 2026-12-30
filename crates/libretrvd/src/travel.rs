@@ -854,7 +854,8 @@ async fn seat_in_match(
     let hold = WORLD_INFO_AFTER_TRANSFER + shared.timeouts.world_login;
     let mates = crate::pvp_teams::mates_of(shared, account);
     let seat = move |_: &mut Store, host: &mut WorldHost| {
-        let seated = host.pvp_seat(world, account, mates, hold);
+        let held = (std::time::Instant::now(), hold);
+        let seated = host.pvp_seat(world, account, mates, held);
         if seated {
             host.keep_minigame(world);
         }
@@ -865,6 +866,31 @@ async fn seat_in_match(
     } else {
         Err(protocol::WORLD_FULL)
     }
+}
+
+/// The world of a PvP match of `setup`, called `what`, served now and not shown at the hub's portal.
+pub(crate) async fn made_match(
+    shared: &Arc<Shared>,
+    what: &str,
+    setup: crate::world::host::MatchSetup,
+) -> Result<WorldId, i32> {
+    let _creating = shared.worlds.creation_lock().lock().await;
+    let made = serve_made(shared, what, move |store, host| {
+        host.serve_pvp(store, setup)
+    });
+    made.await.map(|instance| instance.world.id)
+}
+
+/// The seats the match of `world` has for players of the public queue ([`WorldHost::seats_for_queue`]); none for a
+/// world no longer served.
+pub(crate) async fn queue_seats(shared: &Shared, world: WorldId) -> usize {
+    let Some(instance) = served(shared, world) else {
+        return 0;
+    };
+    let seats = move |_: &mut Store, host: &mut WorldHost| {
+        host.seats_for_queue(world, std::time::Instant::now())
+    };
+    instance.host.call_world(seats).await.unwrap_or(0)
 }
 
 /// A private PvP match of the mode at `mode` (`crate::world::host`'s `duel`): served now on
@@ -881,18 +907,12 @@ async fn private_match(shared: &Arc<Shared>, mode: u8, players: [AccountId; 2]) 
     let setup = crate::world::host::MatchSetup {
         mode: key.clone(),
         map: data.map.clone(),
-        kills: look.kills,
+        goal: look.goal,
         play_s: data.play_s,
+        public: false,
     };
-    let served = {
-        let _creating = shared.worlds.creation_lock().lock().await;
-        serve_made(shared, "a private PvP match", move |store, host| {
-            host.serve_pvp(store, setup)
-        })
-        .await
-    };
-    let world = match served {
-        Ok(instance) => instance.world.id,
+    let world = match made_match(shared, "a private PvP match", setup).await {
+        Ok(world) => world,
         Err(code) => {
             warn!(code, "a private PvP match was not served");
             return;
@@ -933,10 +953,11 @@ pub(crate) async fn open_pvp(
     let setup = crate::world::host::MatchSetup {
         mode: params.mode.clone(),
         map,
-        kills: params.kills.unwrap_or(mode.kills),
+        goal: params.kills.unwrap_or(mode.goal),
         play_s: params
             .minutes
             .map_or(data.play_s, |minutes| f64::from(minutes) * 60.0),
+        public: true,
     };
     let portal = mode.portal.clone();
     let instance = {

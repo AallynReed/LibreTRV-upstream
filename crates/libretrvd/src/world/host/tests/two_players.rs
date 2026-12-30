@@ -248,12 +248,13 @@ fn team_match_seats_mates_together() {
         &[],
     );
     f.host.set_minigames(Some(Arc::new(minigames)));
-    f.host.open_test_match(f.hub, "teamdm_3v3", 4, f.spawn);
+    f.host
+        .open_test_match(f.hub, "teamdm_3v3", 4, f.spawn, &|_| Vec::new());
     let team = ["Alice", "Bob", "Carol"].map(|name| f.account(name));
     let mut readers = Vec::new();
     for (n, &account) in (1..).zip(&team) {
         let mates = team.iter().copied().filter(|&mate| mate != account);
-        let hold = Duration::from_secs(60);
+        let hold = (Instant::now(), Duration::from_secs(60));
         assert!(f.host.pvp_seat(f.hub, account, mates.collect(), hold));
         readers.push(f.join(n, account, 40 + n).0);
     }
@@ -275,7 +276,8 @@ fn free_for_alls_end_places_its_players() {
         &[],
     );
     f.host.set_minigames(Some(Arc::new(minigames)));
-    f.host.open_test_match(f.hub, "dm_2", 3, f.spawn);
+    f.host
+        .open_test_match(f.hub, "dm_2", 3, f.spawn, &|_| Vec::new());
     let players = ["Alice", "Bob", "Carol"].map(|name| f.account(name));
     let mut readers = Vec::new();
     for (n, &account) in (1..).zip(&players) {
