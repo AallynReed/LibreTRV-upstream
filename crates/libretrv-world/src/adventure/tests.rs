@@ -1270,6 +1270,41 @@ fn zone_ore_comes_from_layers() {
     );
 }
 
+/// The Sugar Steppes list Uber 12's ore and plants twice, the Cocoa Craters once: there lies half
+/// as much. A row's `rates` give a path its own.
+#[test]
+fn layers_listed_twice_lie_twice() {
+    let g = ground(15, 0xdead_beef);
+    let ores = ore::OreTable::builtin().layer("ore_uber12_candy_levelbanded");
+    let plants = harvest::HarvestTable::builtin().layer("harvesting_uber12_candy_levelbanded");
+    let (ores, plants) = (ores.unwrap(), plants.unwrap());
+    let mut rates = BTreeMap::new();
+    for hex in (1..=20).flat_map(|ring| Hex::ORIGIN.ring(ring)) {
+        let [x, z] = g.layout().site(hex).map(|v| v as i32);
+        let Some(zone) = g.zone_at(x, z).map(|zone| &g.recipe().zones[zone]) else {
+            continue;
+        };
+        let most = OreGround::most_rate(&g, ores, &ores.kinds[0]);
+        let ore = OreGround::rate_at(&g, ores, &ores.kinds[0], x, z).map(|rate| rate / most);
+        let plant = HarvestGround::rate_at(&g, plants, x, z);
+        rates.insert(zone.official.unwrap().path.as_str(), (ore, plant));
+    }
+    let of = |path: &str| rates[&format!("biome/{path}")[..]];
+    let ((twice, more), (once, fewer)) = (of("candy01"), of("candy03"));
+    assert_eq!((twice, once), (Some(1.0), Some(0.5)));
+    assert!(more.unwrap() > fewer.unwrap() * 1.5);
+    assert_eq!(of("frontier02"), (None, None));
+    let own = "shapes: {s: {size: {cap: 4}, budget: 1, band: [0, 1], start: [0, 0], walk: 2, \
+               spacing: 6}}\nlayers: {a: [{shape: s, place: floor, rate: 1, rates: {zq: 3}, \
+               values: {0: 1}}]}";
+    let own = ore::OreTable::parse(own).unwrap();
+    let kind = &own.layer("a").unwrap().kinds[0];
+    assert_eq!(
+        (kind.rate_in("biome/zq"), kind.rate_in("biome/xy")),
+        (3.0, 1.0)
+    );
+}
+
 #[test]
 fn underground_cell_matches_column() {
     // Block columns with a cave and with ore, each cell from the floor to the surface.
@@ -1497,7 +1532,7 @@ fn nothing_floats_over_the_caves() {
 /// A world's nodes are its zones' layers' kinds. A seed lies only in a zone listing its layer,
 /// and its value is one of its kind's. A node has at most its cap of cells. Its other cells
 /// are its kind's mix-ins from their zone level (the golden soul from Adept). A floor node's
-/// seed is on a cave's floor under covered air.
+/// seed is on a cave's floor or a covered liquid's top, under covered air.
 #[test]
 fn node_matches_zone_kinds() {
     let table = ore::OreTable::builtin();
@@ -1542,13 +1577,60 @@ fn node_matches_zone_kinds() {
                         || above.kind == harvest::RESOURCE_KIND,
                     "{node:?} {above:?}"
                 );
-                assert!(g.solid(x, y, z), "{node:?}");
+                let wet = g.profile_alone(x, z).layers.over_water(y + 1);
+                assert!(wet || g.solid(x, y, z), "{node:?}");
             }
         }
     }
     // About one big node in ten holds a golden soul's cell from Adept (8 to 14 %).
     let share = golden[1] as f64 / golden[0] as f64;
     assert!((0.06..=0.15).contains(&share), "{golden:?}");
+}
+
+/// The original lays ore about its covered waters' tops too: in the Uncanny Valley's caverns, under
+/// Frigga's Fjord's vaults and in the Cocoa Craters' roofed lakes. The water keeps its cells, the
+/// ore over them stands on it, and a cell read alone is the column's.
+#[test]
+fn covered_waters_hold_ore() {
+    let g = ground(15, 0xdead_beef);
+    let mut seen =
+        BTreeMap::from(["faewilds03", "highlands_oxbow", "candy03"].map(|p| (p, [0; 2])));
+    for hex in (1..=20).flat_map(|ring| Hex::ORIGIN.ring(ring)) {
+        let [sx, sz] = g.layout().site(hex).map(|v| v as i32);
+        let zone = g.zone_at(sx, sz).map(|zone| &g.recipe().zones[zone]);
+        let path = zone.and_then(|zone| zone.official?.path.rsplit('/').next());
+        let Some([nodes, cells]) = path.and_then(|path| seen.get_mut(path)) else {
+            continue;
+        };
+        if *nodes >= 6 {
+            continue;
+        }
+        for node in g.ore_nodes_near([sx - 110, sz - 110], [sx + 110, sz + 110]) {
+            let [x, y, z] = node.seed;
+            if *nodes >= 6
+                || node.place != Place::Floor
+                || !g.profile_alone(x, z).layers.over_water(y + 1)
+            {
+                continue;
+            }
+            *nodes += 1;
+            assert!(crate::block_kinds::liquid(g.cell(x, y, z).kind), "{node:?}");
+            for ([cx, cy, cz], value) in node.cells() {
+                let cell = g.cell(cx, cy, cz);
+                let origin = column_origin(cx, cz);
+                let [dx, dz] = [cx - origin[0], cz - origin[1]].map(|v| v as usize);
+                let held = g.column(origin).unwrap().cell(dx, cy as usize, dz);
+                assert_eq!(held.unwrap_or(AIR_CELL), cell, "({cx}, {cy}, {cz})");
+                if cell == ore_cell(value) {
+                    *cells += 1;
+                    assert_ne!(g.cell(cx, cy - 1, cz).kind, 0, "{node:?}");
+                }
+            }
+        }
+    }
+    for (path, [nodes, cells]) in &seen {
+        assert!(*nodes >= 6 && *cells >= 12, "{path}: {seen:?}");
+    }
 }
 
 /// The biomes' names the made-up kits are named by, one kit each.
@@ -3849,6 +3931,40 @@ fn harvest_layers_place_plants() {
         g.profile(),
         "the live layers are in the profile"
     );
+}
+
+/// A plant of the ground alone stands under the Dinosaur Forest's canopy, where one of the top
+/// stands on it. One of the land stands on the isles' sand too, where one of the top stands not.
+#[test]
+fn plants_stand_under_canopies_and_on_shores() {
+    let g = ground(15, 0xdead_beef);
+    let (mut under, mut sand) = (0, 0);
+    for hex in (1..=20).flat_map(|ring| Hex::ORIGIN.ring(ring)) {
+        let [sx, sz] = g.layout().site(hex).map(|v| v as i32);
+        for at in (-6..=6).flat_map(|i| (-6..=6).map(move |j| [sx + i * 9, sz + j * 9])) {
+            let seat = |spot| HarvestGround::seat(&g, spot, 0, at, None).map(|seat| seat.y);
+            let zone = g.zone_at(at[0], at[1]).map(|zone| &g.recipe().zones[zone]);
+            match zone.map(|zone| zone.biome) {
+                Some(Biome::Dino) => {
+                    if let (Some(low), Some(high)) = (seat(Spot::Ground), seat(Spot::Top)) {
+                        assert!(low <= high, "{at:?}: {low} {high}");
+                        under += usize::from(low + 20 < high);
+                    }
+                }
+                Some(Biome::Isles) if seat(Spot::Top).is_none() => {
+                    if let Some(y) = seat(Spot::Land) {
+                        assert_eq!(g.cell(at[0], y - 1, at[1]).kind, SAND.kind, "{at:?}");
+                        sand += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if under > 20 && sand > 20 {
+            return;
+        }
+    }
+    panic!("{under} under a canopy, {sand} on sand");
 }
 
 /// A family's props (`world.props`) stand in the zones of the paths data/harvest.yaml names, on

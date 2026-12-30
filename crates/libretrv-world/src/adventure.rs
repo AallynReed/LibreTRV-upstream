@@ -728,11 +728,11 @@ pub struct AdventureGround {
     isles: sky::islands::Kept,
     /// Its ore ([`ore`]).
     ore: OreField,
-    /// Per zone index, the ore layers it lists ([`OreTable::of_zone`]).
+    /// Per zone index, the ore layers it lists, as often as it does ([`OreTable::of_zone`]).
     ore_layers: Vec<Vec<&'static OreLayer>>,
     /// Its harvest layers' plants ([`harvest`]).
     harvest: HarvestField,
-    /// Per zone index, the harvest layers it lists ([`HarvestTable::of_zone`]).
+    /// Per zone index, the harvest layers it lists, as often as it does ([`HarvestTable::of_zone`]).
     harvest_layers: Vec<Vec<&'static HarvestLayer>>,
     /// How far the farthest-reaching prop reaches from its origin, 0 without props.
     prop_reach: i32,
@@ -2809,18 +2809,18 @@ impl AdventureGround {
 
     /// Whether the caves and the ore may change the cell at `y`, at or under the top of the column
     /// `profile`. They may within [`AdventureGround::under_reach`] of its top. They may also in a
-    /// void band or as far under it as a floor node sinks, at any depth.
+    /// band or as far under it as a floor node sinks, at any depth.
     fn digs(&self, profile: &Profile, y: i32) -> bool {
         // How far a floor node sinks under its seed, its seed's cell included.
         let sink = self.under_reach - CAVE_DEPTH;
         profile.height - y <= self.under_reach
-            || (profile.layers.air_bands())
+            || (profile.layers.floor_bands())
                 .any(|band| (i32::from(band.low) - sink..=i32::from(band.high)).contains(&y))
     }
 
     /// The ore of the floor nodes `floors` in the covered cell `(x, y, z)` of the column
-    /// `profile`: a node's cell standing on the ground or on more of its node's cells, so that
-    /// none floats.
+    /// `profile`: a node's cell standing on the ground, on a covered liquid or on more of its
+    /// node's cells, so that none floats.
     fn floor_ore(
         floors: &[Arc<OreNode>],
         profile: &Profile,
@@ -2831,7 +2831,7 @@ impl AdventureGround {
     ) -> Option<Cell> {
         let node = floors.iter().find(|node| node.at(x, y, z).is_some())?;
         let mut below = y - 1;
-        while Self::covered(samples, profile, x, below, z) {
+        while Self::covered(samples, profile, x, below, z) || profile.layers.over_water(below) {
             if below <= 4 || node.at(x, below, z).is_none() {
                 return None;
             }
@@ -2930,11 +2930,15 @@ impl AdventureGround {
         if y >= profile.shaft {
             return Some(AIR_CELL);
         }
-        // A liquid band's cells stay as they are: no ore fills its liquid or the air over it; nor
-        // a flush liquid's top cell.
+        // A flush liquid's top cell stays as it is.
         let flush_top = y == profile.height && profile.layers.flush();
-        if profile.bare || profile.layers.in_liquid_band(y) || flush_top {
+        if profile.bare || flush_top {
             return None;
+        }
+        // A liquid band's liquid stays as it is; the air over a water may hold ore.
+        if profile.layers.in_liquid_band(y) {
+            let ore = || Self::floor_ore(&nodes.floors, profile, samples, x, y, z);
+            return profile.layers.over_water(y).then(ore).flatten();
         }
         if Self::covered(samples, profile, x, y, z) {
             let ore = Self::floor_ore(&nodes.floors, profile, samples, x, y, z);
@@ -3478,7 +3482,7 @@ impl AdventureGround {
             }
         }
         let edge = COLUMN_EDGE as usize;
-        // The caves' air and the ore under each surface, and in and under its void bands.
+        // The caves' air and the ore under each surface, and in and under its bands.
         let nodes = self.ore_nodes(origin, top);
         let sink = self.under_reach - CAVE_DEPTH;
         let mut below: PointMap<(usize, usize, i32), Cell> = PointMap::default();
@@ -3486,7 +3490,7 @@ impl AdventureGround {
             for z in 0..edge {
                 let profile = &profiles[x * edge + z];
                 let (wx, wz) = (origin[0] + x as i32, origin[1] + z as i32);
-                let bands = profile.layers.air_bands();
+                let bands = profile.layers.floor_bands();
                 let lowest = (bands.map(|band| i32::from(band.low) - sink))
                     .fold(profile.height - self.under_reach, i32::min)
                     .max(4);
@@ -3988,7 +3992,9 @@ impl AdventureGround {
 
 /// The ore layers the zones of the hexes `home` and the two rings of hexes around it list. They
 /// go by `zone_of` and `layers` (per zone index), each once, by name. That is every layer a block
-/// column within some hundred blocks of `home`'s may lie in.
+/// column within some hundred blocks of `home`'s may lie in. Where nodes meet, the first one's
+/// cells stand. Uber 12's go before the land's own: there the original's common nodes under ground
+/// hold some 10 cells, half their cap.
 pub(crate) fn layers_around(
     home: Hex,
     zone_of: impl Fn(Hex) -> Option<usize>,
@@ -3998,9 +4004,30 @@ pub(crate) fn layers_around(
         .filter_map(zone_of)
         .flat_map(|zone| layers[zone].iter().copied())
         .collect();
-    found.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+    found.sort_unstable_by_key(|layer| (!layer.name.contains("_uber12_"), &layer.name));
     found.dedup_by(|a, b| a.name == b.name);
     found
+}
+
+/// How often `held`, a zone's layers, names `layer`; `None` where it does not. The official lists
+/// of the Sugar Steppes and the Cupcake Canyon name Uber 12's layers twice, and there they lie
+/// twice as thick as in the Cocoa Craters, whose list names them once.
+pub(crate) fn times<T>(held: &[&'static T], layer: &T) -> Option<f64> {
+    let count = held.iter().filter(|held| std::ptr::eq(**held, layer));
+    let count = u32::try_from(count.count()).unwrap_or(u32::MAX);
+    (count > 0).then(|| f64::from(count))
+}
+
+/// The most often a zone of `layers` (per zone index) names `layer`, 1 at least.
+pub(crate) fn most_times<T>(layers: &[Vec<&'static T>], layer: &T) -> f64 {
+    (layers.iter())
+        .filter_map(|held| times(held, layer))
+        .fold(1.0, f64::max)
+}
+
+/// The rate of `kind` in `zone`: its official path's, else the kind's own.
+pub(crate) fn rate_of(kind: &NodeKind, zone: &ZoneRecipe) -> f64 {
+    (zone.official).map_or(kind.rate, |official| kind.rate_in(&official.path))
 }
 
 impl OreGround for AdventureGround {
@@ -4008,10 +4035,14 @@ impl OreGround for AdventureGround {
         self.world.tier
     }
 
-    fn lists(&self, layer: &OreLayer, x: i32, z: i32) -> bool {
-        self.zone_at(x, z).is_some_and(|zone| {
-            (self.ore_layers[zone].iter()).any(|held| std::ptr::eq(*held, layer))
-        })
+    fn rate_at(&self, layer: &OreLayer, kind: &NodeKind, x: i32, z: i32) -> Option<f64> {
+        let zone = self.zone_at(x, z)?;
+        let times = times(&self.ore_layers[zone], layer)?;
+        Some(rate_of(kind, &self.recipe.zones[zone]) * times)
+    }
+
+    fn most_rate(&self, layer: &OreLayer, kind: &NodeKind) -> f64 {
+        kind.most() * most_times(&self.ore_layers, layer)
     }
 
     fn layers_near(&self, x: i32, z: i32) -> Vec<&'static OreLayer> {
@@ -4054,9 +4085,13 @@ impl OreGround for AdventureGround {
 impl HarvestGround for AdventureGround {
     fn rate_at(&self, layer: &HarvestLayer, x: i32, z: i32) -> Option<f64> {
         let zone = self.zone_at(x, z)?;
-        let lists = (self.harvest_layers[zone].iter()).any(|held| std::ptr::eq(*held, layer));
+        let times = times(&self.harvest_layers[zone], layer)?;
         let path = &self.recipe.zones[zone].official?.path;
-        lists.then(|| layer.rate_in(path))
+        Some(layer.rate_in(path) * times)
+    }
+
+    fn most_rate(&self, layer: &HarvestLayer) -> f64 {
+        layer.most() * most_times(&self.harvest_layers, layer)
     }
 
     fn harvest_near(&self, x: i32, z: i32) -> Vec<&'static HarvestLayer> {
@@ -4106,11 +4141,11 @@ impl HarvestGround for AdventureGround {
             (high < 255).then(|| open(high + 1))
         };
         match spot {
-            Spot::Top if shape.canopy() => canopy(),
+            Spot::Top | Spot::Land if shape.canopy() => canopy(),
             Spot::Canopy => canopy(),
-            Spot::Top => {
+            Spot::Top | Spot::Land | Spot::Ground => {
                 let height = profile.height;
-                let shore = shape.shore() == Some(profile.layers.surface);
+                let shore = shape.shore() == Some(profile.layers.surface) && spot != Spot::Land;
                 // Dry ground, a hollow below the sea's level too, since the official rates are
                 // probably per land column, the spires' dry hollows among them. No liquid over
                 // the top nor in its cell ([`AdventureGround::liquid_top`]).
@@ -4119,7 +4154,12 @@ impl HarvestGround for AdventureGround {
                 let fits = |top: &Top| {
                     let cell = top.y + 1;
                     let within = heights.is_none_or(|[low, high]| (low..high).contains(&cell));
-                    within && cell < 256 && (ground || !top.open_ground())
+                    let level = if top.open_ground() {
+                        ground
+                    } else {
+                        spot != Spot::Ground
+                    };
+                    within && cell < 256 && level
                 };
                 chosen(profile.levels().tops(), draw, fits).map(|top| open(top.y + 1))
             }
@@ -4183,6 +4223,11 @@ impl AdventureGround {
     /// The covered floors of the block column `(x, z)` of `profile`, from the top down: the cells
     /// of ground under covered air. A cave's count within [`CAVE_DEPTH`] of its top where caves
     /// run there, and a void band's at any depth. None near a dungeon.
+    ///
+    /// A liquid band's floor is its liquid's top cell. In the Uncanny Valley's caverns, whose film
+    /// of water lies at y 51, the official ore lies at 50 and 49 and at 52 on the water, never in
+    /// it, and the mushrooms stand at 52. Under Frigga's Fjord's vaults, whose water is deeper than
+    /// a node sinks, both stand on it at y 107.
     fn cave_floors(&self, profile: &Profile, x: i32, z: i32) -> Vec<i32> {
         if profile.bare {
             return Vec::new();
@@ -4219,6 +4264,7 @@ impl AdventureGround {
                 floors.push(y);
             }
         }
+        floors.extend(profile.layers.band_waters());
         if floors.len() > scanned_floors {
             floors.sort_unstable_by(|a, b| b.cmp(a));
             floors.dedup();
