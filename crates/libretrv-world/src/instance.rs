@@ -65,7 +65,7 @@ mod hits;
 pub(crate) use hits::{
     Broken, Dealer, Hit, HitPath, Landed, Landing, MobDeath, Rolls, Vitals, preferred_type,
 };
-mod press;
+pub(crate) mod press;
 mod sight;
 pub use sight::ViewData;
 mod sim;
@@ -243,6 +243,9 @@ pub(crate) struct Player {
     /// The build bag slot of the block it chose in build mode, the Placeable of its equipment
     /// ([`crate::Registry::choose_block`]): the block a mount of `transformerprefabequipped` lays.
     pub(crate) chosen_block: Option<usize>,
+    /// The values of the music blocks it took up again, by build bag slot and item: its client
+    /// keeps them until the item is sent whole again.
+    pub(crate) turned_blocks: BTreeMap<(usize, u64), u32>,
     /// When its last move arrived, when the host said ([`crate::Registry::move_player_at`]): a
     /// throw carries its feet on from there (`crate::ability_entities`).
     pub(crate) moved_at: Option<Instant>,
@@ -256,6 +259,10 @@ pub(crate) struct Player {
     /// When its last death save came, 0x02 f11 (`Sim::wound`); `None` for none since its last
     /// death or its arrival. The exe's value over a transfer is unread.
     pub(crate) last_save: Option<Instant>,
+    /// The Battle Block of its classes ([`crate::battle_block`]).
+    pub(crate) battle_blocks: BTreeMap<ClassId, i64>,
+    /// Whether they are to be kept anew: a hit took of them, or it changed worlds.
+    pub(crate) blocks_moved: bool,
     /// Until when its hit window holds, in which no hit lands on it (`Sim::wound` opens it).
     pub(crate) hit_window: Option<Instant>,
     /// Whether it receives map columns ([`crate::PlayerSeed::columns`]).
@@ -477,6 +484,19 @@ pub(crate) struct Death {
     pub(crate) killer: EntityId,
 }
 
+/// What was cleared, by which its experience goes ([`Sim::clear_experience`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Cleared {
+    /// A lesser quest inside a dungeon.
+    Room,
+    /// A lair, or anything else of one quest.
+    Lair,
+    /// A dungeon's main boss.
+    Large,
+    /// The Everdark's Shadow Colosseum.
+    Colosseum,
+}
+
 impl Death {
     /// A death at `at`, its respawn not yet weighed, with no tombstone.
     pub(crate) fn at(at: Instant) -> Self {
@@ -525,6 +545,8 @@ pub(crate) struct Arrival {
     pub(crate) columns: bool,
     /// Its progress in its classes ([`crate::PlayerSeed::progress`]).
     pub(crate) progress: BTreeMap<ClassId, Progress>,
+    /// The Battle Block of its classes ([`crate::PlayerSeed::battle_blocks`]).
+    pub(crate) battle_blocks: BTreeMap<ClassId, i64>,
     /// Its subclasses ([`crate::PlayerSeed::subclasses`]).
     pub(crate) subclasses: BTreeMap<ClassId, ClassId>,
     /// What it holds ([`crate::PlayerSeed::inventory`]).
@@ -708,6 +730,8 @@ pub struct Instance {
     world_health: Vec<EntityId>,
     /// Its invasion, if one is on ([`crate::invasions`]).
     pub(crate) invading: Option<crate::invasions::Invading>,
+    /// Its Rampage, while one runs or its bosses live ([`crate::rampages`]).
+    pub(crate) rampaging: Option<crate::rampages::Rampaging>,
     /// A hub's critters ([`crate::critters`]).
     pub(crate) critters: crate::critters::Critters,
     /// For a club's world, its club and building rights ([`crate::Registry::club_world`]).
@@ -970,6 +994,7 @@ impl Instance {
             told: 0,
             world_health: Vec::new(),
             invading: None,
+            rampaging: None,
             critters: crate::critters::Critters::default(),
             club: None,
             club_garden: crate::club_garden::ClubGarden::default(),
@@ -1809,11 +1834,14 @@ impl Instance {
             rotation: Rotation::default(),
             velocity: [0.0; 3],
             chosen_block: None,
+            turned_blocks: BTreeMap::new(),
             moved_at: None,
             regen_at: arrival.health.regen_at,
             regen_from: None,
             regen_untold: false,
             last_save: None,
+            blocks_moved: !arrival.battle_blocks.is_empty(),
+            battle_blocks: arrival.battle_blocks,
             hit_window: None,
             columns: arrival.columns,
             death: arrival.death,
@@ -4930,6 +4958,11 @@ impl Instance {
             .as_ref()
             .map_or(chest_at, |(_, granted, _)| *granted);
         let (traps, room, class) = (run.traps.clone(), run.room, run.dungeon.class);
+        let cleared = match class {
+            _ if crate::invasions::colosseum_of(&run.dungeon).is_some() => Cleared::Colosseum,
+            crate::dungeons::KitClass::Large => Cleared::Large,
+            _ => Cleared::Lair,
+        };
         let run_chest = run.chest;
         let kit = run.dungeon.kit.name.clone();
         let colosseum = crate::invasions::colosseum_of(&run.dungeon).is_some();
@@ -4983,7 +5016,7 @@ impl Instance {
                         chest,
                     };
                     events.push(Outgoing::new(session, done));
-                    events.extend(self.sim.clear_experience(session, zone, class, per_kill));
+                    events.extend(self.sim.clear_experience(session, zone, cleared, per_kill));
                 }
             }
             let id = self.sim.ids.next();

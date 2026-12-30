@@ -32,6 +32,10 @@ pub struct AuthSettings {
     pub(crate) signup_window: time::Duration,
     /// Whether the web page signs up (`auth.web_signup`).
     pub(crate) web_signup: bool,
+    /// The server's name (`launcher.name`).
+    pub(crate) name: String,
+    /// The HTTP API's switches (`api`).
+    pub(crate) api: crate::config::ApiConfig,
     pub(crate) ticket_lifetime: time::Duration,
     pub(crate) bind_address: bool,
     pub(crate) trusted_proxies: Vec<IpNet>,
@@ -73,6 +77,8 @@ impl AuthSettings {
             },
             signup_window: time::Duration::minutes(i64::from(config.signup_window)),
             web_signup: config.web_signup,
+            name: String::new(),
+            api: crate::config::ApiConfig::default(),
             ticket_lifetime: time::Duration::hours(i64::from(config.ticket_lifetime_h)),
             bind_address: config.bind_ticket_address,
             trusted_proxies: config.trusted_proxies.clone(),
@@ -106,6 +112,32 @@ impl AuthSettings {
     #[must_use]
     pub fn with_web_signup(mut self) -> Self {
         self.web_signup = true;
+        self
+    }
+
+    /// These settings with the HTTP API on but for the parts `off`, for tests.
+    #[must_use]
+    pub fn with_api(mut self, off: &[crate::config::ApiPart]) -> Self {
+        let off = off.to_vec();
+        self.api = crate::config::ApiConfig {
+            enabled: true,
+            off,
+            ..crate::config::ApiConfig::default()
+        };
+        self
+    }
+
+    /// These settings with `site`'s pages signing players in (`api.sites`), for tests.
+    #[must_use]
+    pub fn with_site(mut self, site: &str) -> Self {
+        self.api.sites.push(site.to_owned());
+        self
+    }
+
+    /// These settings behind a proxy at `net` (`auth.trusted_proxies`), for tests.
+    #[must_use]
+    pub fn behind(mut self, net: IpNet) -> Self {
+        self.trusted_proxies.push(net);
         self
     }
 

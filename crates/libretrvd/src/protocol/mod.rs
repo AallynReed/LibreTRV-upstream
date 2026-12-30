@@ -30,6 +30,7 @@ mod new_player;
 pub mod objectives;
 mod progression;
 mod quests;
+mod rampages;
 mod social;
 mod star_bar;
 mod stats;
@@ -93,8 +94,9 @@ pub(crate) use cornerstones::{
 };
 pub use crafting::CRAFTING_COMPONENT;
 pub(crate) use crafting::{
-    CraftingChange, crafting_body, crafting_complete, crafting_update, random_collectable,
-    recipe_learnt, recipe_unlock_fail, soul_consumed, station_spawn,
+    CraftingChange, crafting_body, crafting_complete, crafting_update, delve_unlock_blocked,
+    delve_unlock_consumed, random_collectable, recipe_learnt, recipe_unlock_fail, soul_consumed,
+    station_spawn,
 };
 pub use crystal_gear::{CRYSTAL_GEAR_COMPONENT, CRYSTAL_GEAR_SERVICE, crystal_gear_entity};
 pub(crate) use daily_bonus::{DAILY_BONUS_SERVICE, daily_bonus_body, login_bonus};
@@ -146,9 +148,9 @@ pub(crate) use events::{
     completed_badge, damage_received, floor_set_completed, grant_experience, jump_begin_relay,
     jump_end_relay, mastery_experience, mob_motion, on_damage_dealt, on_death_save,
     on_player_death, on_player_resurrect, parts_lost, ping_answer, play_dying_effects,
-    player_dying_effects, privilege_event, queue_combat_text, rotation_local, set_health_local,
-    set_velocity, spawned_loot, spawned_lure, start_emote, teleport_to, track_experience,
-    track_level_up, wings_movement,
+    player_dying_effects, privilege_event, queue_combat_text, rotation_local, set_armor_local,
+    set_health_local, set_velocity, spawned_loot, spawned_lure, stand_up, start_emote, teleport_to,
+    track_experience, track_level_up, wings_movement,
 };
 pub(crate) use events::{active_interactable, aim_direction, dash_aim, dash_leap};
 pub(crate) use events::{correct, glide_off, jump_landed, start_client_special};
@@ -203,6 +205,7 @@ pub use quests::{
     heart_spawn, invasion_change, kill_end, kill_shape, kill_spawn, prism_lifetime, quest_change,
     quest_spawn, world_quests_done,
 };
+pub(crate) use rampages::{RAMPAGE_SERVICE, rampage_entity, will_spawn_rampage};
 pub(crate) use social::{
     DENIED_LIGHT, DENIED_NOT_FOUND, DENIED_POWER_RANK, DENIED_RESTRICTED, FRIEND_ALREADY,
     FRIEND_IGNORED, FRIEND_NO_SUCH_PLAYER, FRIEND_PENDING, FRIEND_RELATIONSHIP_EXISTS, FRIEND_SELF,

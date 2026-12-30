@@ -1,6 +1,7 @@
 # The tables behind the install's lockbox loot tags (libretrv_world::lootbox).
 
-# The tiers' shares where a rule reaches more than one: the odds string's, on 9 of 9 tiered boxes.
+# The tiers' shares where a rule reaches more than one: the odds string's, on 9 of 9 tiered boxes. A table's own
+# `share` goes before its tier's here.
 split: {src: client, common: 86, uncommon: 13, rare: 1}
 
 # The defaults by kind and tier. A material is a stackable item, neither a lockbox nor a collectable's
@@ -21,6 +22,14 @@ gem_tiers:
   src: capture   # the rows: tier2_generic gave red_t2, tier9_generic yellow_t9_concat3, _t8_concat4; their shares chosen here
   split: {gem: 80, dust: 20}   # 5 tier-5 opens gave four gems and one dust; the split fitted to that
   dust: {5: 10, 6: 26, 7: 44, 8: 70, 9: 136, 10: 136}   # Wiki by rarity, Epic to Radiant
+  # The Tier 12 boxes' (152 openings, 24 of them dust; sparks 4 times, all of the box of every element). Blue, red and
+  # yellow are taken as alike: the 2,500 is blue's and red's, the 300 yellow's, Cosmic's and every element's. The Tier 11
+  # box's 2,500 is of one opening.
+  tags: {red_tier11: 2500, blue_tier11: 2500, yellow_tier11: 2500, generic_tier11: 3500, opal_tier53: 190, generic_tier10: 2500,
+         red_tier11_12_Mix: 300, blue_tier11_12_Mix: 300, yellow_tier11_12_Mix: 300, generic_tier11_12_Mix: 300,
+         opal_tier53_54_Mix: 300}
+  sparks: {generic_tier11: 2}
+  higher: 10   # of a mix of `tags`, half of any other's. Chosen: none of 10 gems of the Tier 12 boxes' uncommon was of the higher tier
   elements:
     fire: {dust: item/crafting/gemdust_red, sparks: item/crafting/gemamber_red}
     water: {dust: item/crafting/gemdust_blue, sparks: item/crafting/gemamber_blue}
@@ -53,16 +62,16 @@ tagged:
 rings:
   src: capture                  # S1: level 5 on 12 of 12; Stellar2 n 17 (5 of 5), Shadow1 6, Uncommon 0
   level: 5
-  qualities: [default, good, great]
+  qualities: [[default, 17], [good, 4], [great, 2]]   # 23 boxes, uncommon and epic
   stats: {Health: 15, Laser: 16, Physical: 17, Magic: 18}   # KItemType Ring_MaxHealth, _Lasermancy, ...
   rarities:
-    Uncommon: {src: capture, name: 0, blueprint: "equipment/ring/uncommon_{stat}_01.blueprint"}
-    Rare: {src: inferred, name: 1, blueprint: "equipment/ring/rare_{stat}_01.blueprint"}
-    Epic: {src: inferred, name: 2, blueprint: "equipment/ring/epic_{stat}_01.blueprint"}
-    Legendary: {src: inferred, name: 3, blueprint: "equipment/ring/legendary_{stat}_01.blueprint"}
-    Relic: {src: inferred, name: 4, blueprint: "equipment/ring/relic_{stat}_01.blueprint"}
-    Resplendent: {src: inferred, name: 5, blueprint: "equipment/ring/resplendent_{stat}_01.blueprint"}
-    Shadow: {src: capture, name: 6, blueprint: "equipment/ring/shadow_{stat}_01.blueprint"}
+    Uncommon: {src: capture, name: 0, blueprint: "equipment/ring/uncommon_{stat}_{quality}.blueprint"}
+    Rare: {src: inferred, name: 1, blueprint: "equipment/ring/rare_{stat}_{quality}.blueprint"}
+    Epic: {src: capture, name: 2, blueprint: "equipment/ring/epic_{stat}_{quality}.blueprint"}
+    Legendary: {src: inferred, name: 3, blueprint: "equipment/ring/legendary_{stat}_{quality}.blueprint"}
+    Relic: {src: inferred, name: 4, blueprint: "equipment/ring/relic_{stat}_{quality}.blueprint"}
+    Resplendent: {src: inferred, name: 5, blueprint: "equipment/ring/resplendent_{stat}_{quality}.blueprint"}
+    Shadow: {src: capture, name: 6, blueprint: "equipment/ring/shadow_{stat}_{quality}.blueprint"}
     Radiant: {src: inferred, name: 11, blueprint: "equipment/ring/ring_radiant{level}_{stat}.blueprint"}
     # In S1, stellar_magic rings from a Stellar1 box were Stellar2 (15). The other stats are assumed
     # alike.
@@ -376,31 +385,36 @@ rolls:
 
 tables:
   # Chaos Chest, its Common 86 % (the odds string, $Store_Lootbox_Probabilities_Desc).
+  # Its amounts by 19 recorded chests: the materials from 9 to 14 of six of them (the other plain ones alike, chosen),
+  # Sun Bulbs and Radiant Shards 65, a soul 1. Plasmium, diamonds and the three ores keep the defaults.
   chaoschest_commonitems:
     src: client
     rows:
-      - {p: 1.69, item: item/crafting/bones}
-      - {p: 1.69, item: item/crafting/bottle}
-      - {p: 1.69, item: item/crafting/buggoo}               # Sticky Ichor
-      - {p: 1.69, item: item/crafting/bulb_sun}
-      - {p: 1.69, item: item/crafting/cupcake}
-      - {p: 1.69, item: item/crafting/enchwood}
-      - {p: 1.69, item: item/crafting/faeriedust}
+      - {p: 1.69, item: item/crafting/bones, n: [9, 14]}
+      - {p: 1.69, item: item/crafting/bottle, n: [9, 14]}
+      - {p: 1.69, item: item/crafting/buggoo, n: [9, 14]}               # Sticky Ichor
+      - {p: 1.69, item: item/crafting/bulb_sun, n: [65, 65]}
+      - {p: 1.69, item: item/crafting/cupcake, n: [9, 14]}
+      - {p: 1.69, item: item/crafting/enchwood, n: [9, 14]}
+      - {p: 1.69, item: item/crafting/faeriedust, n: [9, 14]}
       - {p: 1.69, item: item/crafting/diamond}
       - {p: 1.69, item: item/crafting/plasmium}             # the string's "Pasmium"
-      - {p: 1.69, item: item/crafting/mushroomparts}
+      - {p: 1.69, item: item/crafting/mushroomparts, n: [9, 14]}
       - {p: 1.69, item: item/crafting/ore_common}           # Shapestone Ore
       - {p: 1.69, item: item/crafting/ore_uncommon}         # Formicite Ore
       - {p: 1.69, item: item/crafting/ore_rare}             # Infinium Ore
-      - {p: 1.69, item: item/crafting/ore_cinnabar}
-      - {p: 1.69, item: item/crafting/robotparts}
-      - {p: 1.69, item: item/crafting/blankscroll}
-      - {p: 1.69, item: item/crafting/radiantshard}
-      - {p: 1.69, item: item/crafting/seashell}
-      - {p: 1.69, item: item/crafting/meteor_fragment}
-      - {p: 1.69, item: item/crafting/darksoul}             # Somber Souls
-      - {p: 1.69, item: item/crafting/goldensoul}
-      - {p: 50.59, item: item/crafting/flux, n: [150, 550]} # n: wiki Chaos Chest
+      - {p: 1.69, item: item/crafting/ore_cinnabar, n: [9, 14]}
+      - {p: 1.69, item: item/crafting/robotparts, n: [9, 14]}
+      - {p: 1.69, item: item/crafting/blankscroll, n: [9, 14]}
+      - {p: 1.69, item: item/crafting/radiantshard, n: [65, 65]}
+      - {p: 1.69, item: item/crafting/seashell, n: [9, 14]}
+      - {p: 1.69, item: item/crafting/meteor_fragment, n: [9, 14]}
+      - {p: 1.69, item: item/crafting/darksoul, n: [1, 1]}             # Somber Souls
+      - {p: 1.69, item: item/crafting/goldensoul, n: [1, 1]}
+      # Flux twice each at these three in the captures, no other.
+      - {p: 16.86, item: item/crafting/flux, n: [167, 167]}
+      - {p: 16.86, item: item/crafting/flux, n: [254, 254]}
+      - {p: 16.87, item: item/crafting/flux, n: [359, 359]}
   # Its Uncommon 13 %.
   chaoschest_uncommonitems:
     src: client
@@ -416,13 +430,13 @@ tables:
       - {p: 0.07, item: item/crafting/diamond}
       - {p: 0.07, item: item/crafting/mushroomparts}
       - {p: 0.07, item: item/crafting/ore_common}
-      - {p: 0.07, item: item/crafting/ore_uncommon}
+      - {p: 0.07, item: item/crafting/ore_uncommon, n: [250, 250]}
       - {p: 0.07, item: item/crafting/ore_rare}
       - {p: 0.07, item: item/crafting/robotparts}
       - {p: 0.07, item: item/crafting/blankscroll}
       - {p: 0.07, item: item/crafting/radiantshard}
       - {p: 0.07, item: item/crafting/seashell}
-      - {p: 0.07, item: item/crafting/meteor_fragment}
+      - {p: 0.07, item: item/crafting/meteor_fragment, n: [10, 10]}
       - {p: 0.07, item: item/crafting/darksoul}
       - {p: 0.07, item: item/crafting/goldensoul}
       - {p: 1.72, item: item/crafting/flux}
@@ -430,7 +444,7 @@ tables:
       - {p: 0.72, item: item/unlocker/style_omni}           # Super Style Stash
       - {p: 1.44, item: item/gem/booster/booster2}          # Glittering Horseshoe
       - {p: 0.5, item: item/lootbox/chaoschest, n: [5, 5]}  # n: odds-community
-      - {p: 5.03, item: item/crafting/chaoscore}
+      - {p: 5.03, item: item/crafting/chaoscore, n: [1, 1]}
   # Its Rare 1 %, and the whole Golden Chaos Chest: prefabs/meta/chaoschest's f3, f4 and f6 (0.25, 0.65, 0.1) read
   # as this split; the Golden Chaos Chest's string sums to it, 25 / 65 / 10.03.
   chaoschest_rareitems:
@@ -708,7 +722,7 @@ tables:
   # Greater Dragon Cache (dragon/generic_greater, _notrade): "Contains 10 or more Dragon Coins, and rarely a complete
   # dragon!" (text: 10 the lowest amount, the defaults the highest).
   lockbox_generic_dragon_greater_common: {src: client, rows: [{p: 86, item: item/crafting/dragoncoin, n: [10, 10]}]}
-  lockbox_generic_dragon_greater_uncommon: {src: client, rows: [{p: 13, item: item/crafting/dragoncoin, n: [10, 25]}]}
+  lockbox_generic_dragon_greater_uncommon: {src: client, rows: [{p: 13, item: item/crafting/dragoncoin, n: [50, 50]}]}
   # Its Rare 1 %: each Golden Dragon Egg is its dragon's mount item.
   lockbox_generic_dragon_greater_rare:
     src: client
@@ -925,30 +939,64 @@ tables:
       - {p: 1, item: item/crafting/drillbit}
       - {p: 1, item: item/pinata_crystal_notrade}
       - {p: 1, item: item/egg/bronze, n: [1, 1]}           # one, as the Silver Companion Egg
-  # Gearcrafter's Vault (gearcrafting): its common and uncommon tiers follow official opens, with no
-  # gear. The uncommon adds Tempered Block Element ("Found rarely in Gearcrafter's Vaults", its
-  # text); its weight is a guess.
+  # Gearcrafter's Vault (gearcrafting): 14,299 openings by one player, at one class and a power rank of some 42,000 (the box's text
+  # names both for its equipment). Each p is how often it came, of its tier. A rare came at 1.58 % of the openings the
+  # karma bar did not give it, and always on the 70th without one.
   lockbox_gearcrafting_common:
     src: capture
+    share: 85.02
     rows:
-      - {p: 17, item: item/crafting/gearcrafting/block_element, n: [3, 5]}  # 17 of 27, 3 to 5
-      - {p: 2, item: item/crafting/ore_uncommon, n: [3, 3]}  # Formicite, 4 of 27, 3 or 6: the 2 and 2 split chosen here
-      - {p: 2, item: item/crafting/ore_uncommon, n: [6, 6]}
-      - {p: 2, item: item/crafting/ore_rare, n: [2, 2]}      # Infinium, 2 of 27, 2
-      - {p: 1, item: item/crafting/ore_common, n: [5, 5]}    # Shapestone, once, 5
-      - {p: 1, item: item/crafting/ore_gl_lower, n: [6, 6]}  # Emberslag, once, 6
-      - {p: 1, item: item/crafting/veridium, n: [3, 3]}      # Veridium, once, 3
-      - {p: 1, item: item/lootbox/mining, n: [1, 1]}         # a Miner's TRV, once
+      - {p: 2862, item: item/crafting/gearcrafting/block_element, n: [3, 3]}
+      - {p: 1854, item: item/crafting/gearcrafting/block_element, n: [4, 4]}
+      - {p: 1905, item: item/crafting/gearcrafting/block_element, n: [5, 5]}
+      - {p: 1362, item: item/crafting/ore_common, n: [5, 5]}
+      - {p: 901, item: item/crafting/ore_cinnabar, n: [3, 3]}
+      - {p: 900, item: item/crafting/ore_uncommon, n: [3, 3]}
+      - {p: 476, item: item/crafting/veridium, n: [3, 3]}
+      - {p: 458, item: item/crafting/nitro_glitterine, n: [1, 1]}
+      - {p: 453, item: item/crafting/ore_gl_lower, n: [3, 3]}
+      - {p: 447, item: item/crafting/ore_rare, n: [2, 2]}
+      - {p: 445, item: item/crafting/ore_gl_upper, n: [3, 3]}
   lockbox_gearcrafting_uncommon:
     src: capture
+    share: 13.4
     rows:
-      - {p: 27, table: lockbox_gearcrafting_common}
-      - {p: 1, item: item/crafting/gearcrafting/tempered_block_element, n: [1, 1], src: chosen}
-  # Its Rare, "Lucky!": "Rarely contains Equipment based on your CURRENT CLASS, POWER RANK, and GEARCRAFTING SKILL"
-  # (text, the box), rolled at the open; with no piece for the opener, an uncommon's draw.
+      - {p: 168, item: item/crafting/ore_common, n: [10, 10]}
+      - {p: 92, item: item/crafting/ore_cinnabar, n: [6, 6]}
+      - {p: 89, item: item/crafting/ore_uncommon, n: [6, 6]}
+      - {p: 74, item: item/crafting/ore_gl_upper, n: [6, 6]}
+      - {p: 55, item: item/crafting/ore_gl_lower, n: [6, 6]}
+      - {p: 52, item: item/crafting/nitro_glitterine, n: [5, 5]}
+      - {p: 45, item: item/crafting/veridium, n: [6, 6]}
+      - {p: 42, item: item/crafting/ore_rare, n: [5, 5]}
+      - {p: 362, item: item/lootbox/mining, n: [1, 3]}
+      # The eight molds, 96 to 120 each, and the eight Pureforged ones, 5 to 8 each.
+      - {p: 108, item: item/crafting/gearcrafting/mold_hat, n: [1, 1]}
+      - {p: 108, item: item/crafting/gearcrafting/mold_face, n: [1, 1]}
+      - {p: 108, item: item/crafting/gearcrafting/mold_weapon_melee, n: [1, 1]}
+      - {p: 108, item: item/crafting/gearcrafting/mold_weapon_bow, n: [1, 1]}
+      - {p: 108, item: item/crafting/gearcrafting/mold_weapon_staff, n: [1, 1]}
+      - {p: 108, item: item/crafting/gearcrafting/mold_weapon_spear, n: [1, 1]}
+      - {p: 108, item: item/crafting/gearcrafting/mold_weapon_pistol, n: [1, 1]}
+      - {p: 108, item: item/crafting/gearcrafting/mold_weapon_fist, n: [1, 1]}
+      - {p: 7, item: item/crafting/gearcrafting/mold_hat_pureforged, n: [1, 1]}
+      - {p: 7, item: item/crafting/gearcrafting/mold_face_pureforged, n: [1, 1]}
+      - {p: 7, item: item/crafting/gearcrafting/mold_weapon_melee_pureforged, n: [1, 1]}
+      - {p: 7, item: item/crafting/gearcrafting/mold_weapon_bow_pureforged, n: [1, 1]}
+      - {p: 7, item: item/crafting/gearcrafting/mold_weapon_staff_pureforged, n: [1, 1]}
+      - {p: 7, item: item/crafting/gearcrafting/mold_weapon_spear_pureforged, n: [1, 1]}
+      - {p: 7, item: item/crafting/gearcrafting/mold_weapon_pistol_pureforged, n: [1, 1]}
+      - {p: 7, item: item/crafting/gearcrafting/mold_weapon_fist_pureforged, n: [1, 1]}
+  # Its Rare, "Lucky!": Tempered Block Elements, or the Pureforged item of a slot the class wears (hat, face, melee weapon
+  # and bow seen, 34 to 49 each), which makes the equipment by class and power rank when it's used.
   lockbox_gearcrafting_rare:
-    src: client
-    rows: [{p: 1, gear: {vault: true, otherwise: lockbox_gearcrafting_uncommon}}]
+    src: capture
+    share: 1.58
+    rows:
+      - {p: 87, item: item/crafting/gearcrafting/tempered_block_element, n: [1, 1]}
+      - {p: 41, item: item/crafting/gearcrafting/tempered_block_element, n: [2, 2]}
+      - {p: 53, item: item/crafting/gearcrafting/tempered_block_element, n: [3, 3]}
+      - {p: 154, gear: {vault: true, otherwise: lockbox_gearcrafting_uncommon}}
   # Miner's TRV (mining): Shapestone, Formicite, Infinium / Diamond, Shadow Diamond ("block recipes" is no list) /
   # Diggsly (odds-community).
   lockbox_mining_common:
@@ -972,15 +1020,16 @@ tables:
 
   # The document's world boxes and the boxes whose text names their prizes: odds-community contents, each tier's rows
   # even (odds-estimate), a Very Rare row in the rare table at a tenth of it.
+  # The amounts by the captures: Glim 8, 10, 12 and 15, Flux 12 once, Eyes 5 once.
   lockbox_adventure_common:
     src: odds-community
     rows:
-      - {p: 1, item: item/crafting/warpseed}                # Glim
-      - {p: 1, item: item/crafting/flux}
+      - {p: 1, item: item/crafting/warpseed, n: [8, 15]}                # Glim
+      - {p: 1, item: item/crafting/flux, n: [8, 15]}
   lockbox_adventure_uncommon:
     src: odds-community
     rows:
-      - {p: 1, item: item/crafting/eye}                     # Eye of Q'bthulhu
+      - {p: 1, item: item/crafting/eye, n: [5, 5]}                     # Eye of Q'bthulhu
       - {p: 1, item: item/random_style}                     # Style Surprise
   lockbox_adventure_cookiephant:
     src: client
@@ -1782,7 +1831,7 @@ tables:
     src: wiki
     rows:
       - {p: 1, item: item/crafting/gleamstone, n: [50, 50]}
-      - {p: 1, item: item/crafting/builderite, n: [50, 50]}
+      - {p: 1, item: item/crafting/builderite, n: [25, 25]}
   lockbox_geode_builders_chest_uncommon: {src: wiki, rows: [{p: 1, item: item/crafting/builderite, n: [50, 50]}]}
   lockbox_geode_builders_chest_rare: {src: wiki, rows: [{p: 1, item: item/crafting/ancientgears, n: [50, 50]}]}
   lockbox_geode_builders_vault_common:
@@ -1790,7 +1839,7 @@ tables:
     rows:
       - {p: 1, item: item/crafting/gleamstone, n: [100, 100]}
       - {p: 1, item: item/crafting/builderite, n: [100, 100]}
-      - {p: 1, item: item/crafting/ancientgears, n: [100, 100]}
+      - {p: 1, item: item/crafting/ancientgears, n: [25, 25]}
   lockbox_geode_builders_vault_uncommon:
     src: wiki
     rows:
@@ -2199,13 +2248,65 @@ tables:
       - {p: 1, item: item/unlocker/delve/decor/toxic}
       - {p: 1, item: item/unlocker/delve/decor/underwater}
       - {p: 1, item: item/unlocker/delve/decor/volcano}
-  # Glowing Crystalline Cache (delve_freerange): trovesaurus' tiers and counts (wiki); its Very Rare 9,999 crystals a
-  # tenth of a rare row (as the adventure boxes' Very Rare); even.
-  lockbox_delve_crystal_common: {src: wiki, rows: [{p: 1, item: item/food/delve/tier_03, n: [7, 9]}]}
-  lockbox_delve_crystal_uncommon: {src: wiki, rows: [{p: 1, item: item/food/delve/tier_03, n: [10, 15]}]}
+  # Glowing Crystalline Cache (delve_freerange): 350 openings, 306 common, 38 uncommon and 6 rare. Each p of crystals is
+  # how often they came, of its tier.
+  lockbox_delve_crystal_common:
+    src: capture
+    rows:
+      - {p: 80, item: item/food/delve/tier_03, n: [7, 7]}
+      - {p: 158, item: item/food/delve/tier_03, n: [8, 8]}
+      - {p: 68, item: item/food/delve/tier_03, n: [9, 9]}
+  # 8 of its 38 were Depth Steppers: the private one twice, the Tyrannosaur's twice and four more. Which others the pool
+  # has is not known: taken as every boss's that is crafted on any day, less the Kraken's and the Depths'.
+  lockbox_delve_crystal_uncommon:
+    src: capture
+    rows:
+      - {p: 12, item: item/food/delve/tier_03, n: [15, 15]}
+      - {p: 10, item: item/food/delve/tier_03, n: [13, 13]}
+      - {p: 8, item: item/food/delve/tier_03, n: [10, 10]}
+      - {p: 2, item: placeable/matchmaker/t2/private, n: [1, 1]}
+      - {p: 0.18, item: placeable/matchmaker/t2/baleking_boss, n: [1, 1]}
+      - {p: 0.18, item: placeable/matchmaker/t2/baleking_boss_purple, n: [1, 1]}
+      - {p: 0.18, item: placeable/matchmaker/t2/bee_waspider, n: [1, 1]}
+      - {p: 0.18, item: placeable/matchmaker/t2/dragon_balefire, n: [1, 1]}
+      - {p: 0.18, item: placeable/matchmaker/t2/dragon_ice, n: [1, 1]}
+      - {p: 0.18, item: placeable/matchmaker/t2/dragon_red, n: [1, 1]}
+      - {p: 0.18, item: placeable/matchmaker/t2/dreadnought, n: [1, 1]}
+      - {p: 0.18, item: placeable/matchmaker/t2/fae_wildfae_king, n: [1, 1]}
+      - {p: 0.18, item: placeable/matchmaker/t2/fae_wildfae_queen, n: [1, 1]}
+      - {p: 0.18, item: placeable/matchmaker/t2/fae_wildfae_spider, n: [1, 1]}
+      - {p: 0.18, item: placeable/matchmaker/t2/flakbeard, n: [1, 1]}
+      - {p: 0.18, item: placeable/matchmaker/t2/giant_ice_king, n: [1, 1]}
+      - {p: 0.18, item: placeable/matchmaker/t2/golem_ampcannon, n: [1, 1]}
+      - {p: 0.18, item: placeable/matchmaker/t2/graveyard_wraith_boneblade_boss, n: [1, 1]}
+      - {p: 0.18, item: placeable/matchmaker/t2/hydra, n: [1, 1]}
+      - {p: 0.18, item: placeable/matchmaker/t2/jellyfish, n: [1, 1]}
+      - {p: 0.18, item: placeable/matchmaker/t2/lavaman_boss, n: [1, 1]}
+      - {p: 0.18, item: placeable/matchmaker/t2/lobster, n: [1, 1]}
+      - {p: 0.18, item: placeable/matchmaker/t2/luna, n: [1, 1]}
+      - {p: 0.18, item: placeable/matchmaker/t2/manta, n: [1, 1]}
+      - {p: 0.18, item: placeable/matchmaker/t2/pinatagod, n: [1, 1]}
+      - {p: 0.18, item: placeable/matchmaker/t2/plasmablack_boss, n: [1, 1]}
+      - {p: 0.18, item: placeable/matchmaker/t2/plasmablue_boss, n: [1, 1]}
+      - {p: 0.18, item: placeable/matchmaker/t2/plasmagreen_boss, n: [1, 1]}
+      - {p: 0.18, item: placeable/matchmaker/t2/plasmared_boss, n: [1, 1]}
+      - {p: 0.18, item: placeable/matchmaker/t2/prophet, n: [1, 1]}
+      - {p: 0.18, item: placeable/matchmaker/t2/saurianSwamp_diatryma, n: [1, 1]}
+      - {p: 0.18, item: placeable/matchmaker/t2/saurianSwamp_quetzalcoatlus, n: [1, 1]}
+      - {p: 0.18, item: placeable/matchmaker/t2/saurianSwamp_scissorhand, n: [1, 1]}
+      - {p: 0.18, item: placeable/matchmaker/t2/saurianSwamp_trex, n: [1, 1]}
+      - {p: 0.18, item: placeable/matchmaker/t2/saurianSwamp_triceratops, n: [1, 1]}
+      - {p: 0.18, item: placeable/matchmaker/t2/shadowshroom_king, n: [1, 1]}
+      - {p: 0.18, item: placeable/matchmaker/t2/spikewalker, n: [1, 1]}
+      - {p: 0.18, item: placeable/matchmaker/t2/wight_king_boss, n: [1, 1]}
+  # All 6 rare were crystals. The collectables are the wiki's, a seventh of the tier together (chosen), and its Very Rare
+  # 9,999 crystals a tenth of one's (as the adventure boxes' Very Rare).
   lockbox_delve_crystal_rare:
     src: wiki
     rows:
+      - {p: 21, item: item/food/delve/tier_03, n: [75, 75], src: capture}
+      - {p: 14, item: item/food/delve/tier_03, n: [100, 100], src: capture}
+      - {p: 7, item: item/food/delve/tier_03, n: [125, 125], src: capture}
       - {p: 1, item: item/pet/seahorse_freerange}   # Crystalline Darter
       - {p: 1, item: item/pet/hellbug_crab}         # The Anxious King
       - {p: 1, item: item/pet/mimic_clam}           # The Great Clamper
@@ -2213,7 +2314,6 @@ tables:
       - {p: 1, item: item/mount/rocket_tempura}     # Spicy Shrimp Tempura
       - {p: 1, item: item/recipe/equipmentappearance_banner_freerange}
       - {p: 1, item: item/recipe/equipmentappearance_banner_biome_underwater}
-      - {p: 1, item: item/food/delve/tier_03, n: [75, 125]}
       - {p: 0.1, item: item/food/delve/tier_03, n: [9999, 9999]}
   # Trove of Wonders (item/lootbox/wonder, the wonder ships' merchant's; its tags and rules, Normal
   # Unlock over every tier and Karma Unlock the rare). Each row's p is how often it came up in 20
@@ -3208,7 +3308,7 @@ tables:
   lockbox_daily_complete_rare:
     src: chosen
     rows:
-      - {p: 3, item: item/crafting/dragoncoin, n: [2, 4]}
+      - {p: 3, item: item/crafting/dragoncoin, n: [2, 5]}
       - {p: 3, item: item/crafting/boundbrilliance, n: [1, 1]}
       - {p: 3, item: item/crafting/crystalline_core, n: [10, 20]}
       - {p: 2, item: item/lootbox/chaoschest_notrade, n: [1, 3]}

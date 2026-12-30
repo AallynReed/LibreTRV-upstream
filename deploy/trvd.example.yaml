@@ -264,11 +264,14 @@ world:
   # skylands: true
   # Tiny Quests: a finished lair or dungeon may leave a machine that offers one. Off by default.
   # tiny_quests: false
+  # Battle Block: bought at the Battle Block Battery, each one takes a blow that would have killed. Off by default.
+  # battle_block: false
 
 leaderboards:
-  # The weekly contests (Effort, Paragon, Infinium and experience boards) with the official
-  # rewards, paid through the Claims window after each Monday 11:00 UTC: on by default, never for
-  # a week that ended before the first start with them on. `false` empties the Contests window.
+  # The weekly contests on the boards the live game named (Power Rank, Effort, Paragon, delves,
+  # PvP and others, data/leaderboards.yaml), paid through the Claims window after each Monday
+  # 11:00 UTC: on by default, never for a week that ended before the first start with them on.
+  # `false` empties the Contests window.
   contests: true
 
 telemetry:
@@ -505,3 +508,33 @@ auth:
   # passive listener cannot read the session. Off refuses a client whose kit has server.pem,
   # require one whose kit lacks it: hand out a new kit after a change.
   key_exchange: require
+
+# What the LibreTRV launcher (https://github.com/RickSteadX/LibreTRV-Launcher) learns at
+# auth.public_url/launcher.json: the addresses above, and these. A player signs in there, and the
+# launcher starts the game signed in.
+launcher:
+  # The server's name, in the launcher's title.
+  name: LibreTRV
+  # The host of the game's files (docs/server.md of the launcher), without a trailing /. Absent, the
+  # launcher takes a folder that has them.
+  # files: https://files.example.org
+  # The client that players start instead of the game's own: its program by the name on Windows.
+  # With folder and key trvd serves its releases, for Windows and Linux, at auth.public_url/client
+  # (./libretrv client fetches them), and the launcher checks that they are signed with that key.
+  # files, an https:// address, in place of folder names another host that has them. With none of
+  # these it is among the game's files.
+  # client:
+  #   program: opentrv.exe
+  #   folder: /var/lib/trvd/client
+  #   key: "0000000000000000000000000000000000000000000000000000000000000000"
+
+# The HTTP API at auth.public_url/api/v1/ (docs/api.md): the server's data as JSON, for a dashboard or
+# another program.
+api:
+  enabled: false
+  # Parts that stay off while it is on: status, boards, players, market, clubs, winners, events, or me
+  # (a signed-in player's own data).
+  off: []
+  # The sites of your own whose pages may sign a player in: https://dashboard.example.org. The
+  # launcher needs none.
+  sites: []

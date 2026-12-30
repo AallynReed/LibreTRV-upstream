@@ -15,7 +15,6 @@ use tracing::{debug, info, warn};
 use crate::data::DataError;
 use crate::events::{EntityId, EntityIds, Outgoing, SessionId, WorldEvent};
 use crate::gear::Dice;
-use crate::gearcraft::Subject;
 use crate::gems::{GemChoice, GemElement, GemName, GemSpec};
 use crate::geom::Position;
 use crate::inventory::{ContainerKind, Inventory, InventoryRefusal, InventoryUpdate, ItemData};
@@ -23,6 +22,7 @@ use crate::loot::{ItemStack, LootCube};
 use crate::loot_tags::Drawn;
 use crate::moves::{InventoryError, inventory_events};
 use crate::registry::Registry;
+use crate::sockets::ALL_CLASSES;
 use crate::{WorldContent, ability_entities};
 
 /// Whether a use of `def` gives what its drop names (`donation`), its begin then served. Its
@@ -155,6 +155,7 @@ impl TaggedTable {
         let rows: Vec<Row> = tagged.map(|def| Row::of(def.path.clone())).collect();
         (!rows.is_empty()).then_some(Table {
             src: self.src,
+            share: None,
             rows,
             each: Vec::new(),
         })
@@ -218,8 +219,8 @@ pub struct RingRule {
     pub src: Source,
     /// Every ring's level.
     pub level: i64,
-    /// The names' qualities.
-    pub qualities: Vec<String>,
+    /// The names' qualities, from the least, each with its weight.
+    pub qualities: Vec<(String, f64)>,
     /// The item type of each stat word's rings.
     pub stats: BTreeMap<String, i64>,
     /// Each rarity word's rings.
@@ -234,7 +235,8 @@ pub struct RingRarity {
     pub src: Source,
     /// Their names' n at their rarity's level 1.
     pub name: i64,
-    /// Their blueprint, `{stat}` the stat word in lower case and `{level}` their rarity's level.
+    /// Their blueprint, `{stat}` the stat word in lower case, `{level}` their rarity's level and
+    /// `{quality}` their quality's place, from 1.
     pub blueprint: String,
     /// Their rarity, when not their box's.
     #[serde(default)]
@@ -243,9 +245,9 @@ pub struct RingRarity {
 
 /// The gem boxes' tables, made at load from each tag `lockbox_gems_<colour>_tier<N>[_<M>_Mix]
 /// [_nodust]` of a colour it names that the file has no table of. Each is a plain gem of
-/// 0x2D2 tier N, or N or M alike, of each of the colour's elements. Without `_nodust` each
-/// element's dust is in too, `dust`'s amount for tier N, and its sparks from the colour's
-/// `sparks` tier on.
+/// 0x2D2 tier N, or N or M (alike, or by `higher` for a tag of `tags`), of each of the colour's
+/// elements. Without `_nodust` each element's dust is in too, `dust`'s amount for tier N, and its
+/// sparks from the colour's `sparks` tier on.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GemTierRule {
@@ -256,10 +258,24 @@ pub struct GemTierRule {
     /// A dust row's amount by the tag's tier N, the row of the highest tier at or below it; the
     /// material default ([`Amounts`]) below every row.
     pub dust: BTreeMap<i64, u32>,
+    /// The dust of the tags seen to give another amount, by the tag after `lockbox_gems_`. They
+    /// give no sparks but for those of `sparks`.
+    #[serde(default)]
+    pub tags: BTreeMap<String, u32>,
+    /// The sparks of the tags of `tags` seen to give them, by the same names.
+    #[serde(default)]
+    pub sparks: BTreeMap<String, u32>,
+    /// Of the gems of a `_Mix` tag of `tags`, the percent of its higher tier; half of any other's.
+    #[serde(default = "half")]
+    pub higher: f64,
     /// Each element's dust and sparks.
     pub elements: BTreeMap<GemElement, Dusts>,
     /// The tags' colours, by the word the tags name them by.
     pub colours: BTreeMap<String, Colour>,
+}
+
+fn half() -> f64 {
+    50.0
 }
 
 /// [`GemTierRule::split`]: the weights of a gem box's gems and of its dust and sparks.
@@ -385,6 +401,9 @@ impl Amounts {
 pub struct Table {
     /// Its source.
     pub src: Source,
+    /// Its tier's share in place of [`LootboxData::split`]'s, a percent.
+    #[serde(default)]
+    pub share: Option<f64>,
     #[serde(default)]
     pub rows: Vec<Row>,
     /// Items as rows of a weight of 1 each, at the default amounts; read into `rows`.
@@ -481,7 +500,7 @@ pub struct GemRow {
 }
 
 /// A `gear` row's piece: a gear prefab at its own rarity and level 0, its rolls at 0 when blank,
-/// or the Gearcrafter's Vault's Lucky! piece for the opener (`gearcraft::vault_piece`).
+/// or the Gearcrafter's Vault's Lucky! item for the opener (`gearcraft::vault_item`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GearRow {
@@ -492,20 +511,18 @@ pub struct GearRow {
     /// Corona from a Radiant Cache).
     #[serde(default)]
     pub blank: bool,
-    /// Instead the vault's piece: by the opener's class, power rank and Gearcrafting tier at the
-    /// open, through loot.yaml's vault route.
+    /// Instead the vault's Pureforged item of a slot the opener's class wears.
     #[serde(default)]
     pub vault: bool,
-    /// The table drawn instead when the vault gives the opener no piece, so the open still gives
+    /// The table drawn instead when the vault gives the opener no item, so the open still gives
     /// something.
     #[serde(default)]
     pub otherwise: Option<String>,
 }
 
-/// Who opens a box, for a vault piece: as the gearcraft trees see it, and what its active class
-/// wears; and its active class's key, for a class item ([`Row::class_item`]).
+/// Who opens a box: what its active class wears, for a vault's item, and the class's key, for a
+/// class item ([`Row::class_item`]).
 struct Opener {
-    subject: Option<Subject>,
     gear: Option<ClassGear>,
     class: Option<String>,
     /// A table drawn as one item instead ([`crate::Registry::set_featured`]).
@@ -760,8 +777,8 @@ impl LootboxBook {
         kinds
     }
 
-    /// A draw of `lockbox`'s served `rule` from `seed`: the stack it gives, the answer's reward and
-    /// whether it is a Gearcrafter's Vault's Lucky! piece. `None` only for a split of no weight
+    /// A draw of `lockbox`'s served `rule` from `seed`: the stack it gives, the answer's
+    /// reward. `None` only for a split of no weight
     /// over the rule's tiers or a loop of `table:` rows. Also for a gem or piece that cannot be
     /// made, or a vault's with no `otherwise`.
     fn draw(
@@ -771,14 +788,21 @@ impl LootboxBook {
         rule: &UnlockRule,
         opener: &Opener,
         seed: u64,
-    ) -> Option<(ItemStack, Reward, bool)> {
+    ) -> Option<(ItemStack, Reward)> {
         let mut dice = Dice(seed);
         let (lowest, highest) = rule.tiers;
         let tiers: Vec<i64> = (lowest..=highest).collect();
-        let split = |tier: &i64| self.data.split.of(*tier).copied().unwrap_or(0.0);
+        let table = |tier: i64| {
+            let tag = lockbox.tiers.get(usize::try_from(tier).ok()?)?;
+            self.data.tables.get(tag)
+        };
+        let split = |tier: &i64| {
+            let own = table(*tier).and_then(|table| table.share);
+            own.or_else(|| self.data.split.of(*tier).copied())
+                .unwrap_or(0.0)
+        };
         let tier = *pick(&mut dice, &tiers, split)?;
-        let tag = lockbox.tiers.get(usize::try_from(tier).ok()?)?;
-        let mut table = self.data.tables.get(tag)?;
+        let mut table = table(tier)?;
         for _ in 0..NESTING {
             let row = pick(&mut dice, &table.rows, |row| row.p)?;
             let featured = row.table.as_ref().and_then(|name| opener.featured(name));
@@ -794,7 +818,7 @@ impl LootboxBook {
             let values = seed.rotate_left(31);
             let Some(stack) = self.given(content, row, &amount, Some(opener), &mut dice, values)
             else {
-                // A vault with no piece for the opener draws its `otherwise` at the same tier.
+                // A vault with no item for the opener draws its `otherwise` at the same tier.
                 let otherwise = row.gear.as_ref().and_then(|gear| gear.otherwise.as_ref());
                 table = self.data.tables.get(otherwise?)?;
                 continue;
@@ -808,8 +832,7 @@ impl LootboxBook {
                 rarity: crate::gear::effective_rarity(def, &stack.data),
                 quality: if made { GENERATED_QUALITY } else { 0 },
             };
-            let lucky = row.gear.as_ref().is_some_and(|gear| gear.vault);
-            return Some((stack, reward, lucky));
+            return Some((stack, reward));
         }
         None
     }
@@ -829,22 +852,13 @@ impl LootboxBook {
     ) -> Option<ItemStack> {
         let items = &content.items;
         if let Some(gem) = &row.gem {
-            let gems = gems((items, &content.gem_tiers), gem);
-            let def = crate::gems::draw(dice, gems, &GemChoice::default())?;
-            let own = def.gem.as_ref()?.tier;
-            let first = GemSpec {
-                level: Some(1),
-                ..GemSpec::default()
-            };
-            let record = content.gem_tiers.get(own);
-            let made = crate::gems::make(def, own, record, &first, seed).ok()?;
-            return Some(ItemStack::new(def.path.clone(), 1).with_data(ItemData::Gem(made)));
+            let gems = gems((items, &content.gem_tiers), gem, ALL_CLASSES);
+            return made_gem(content, gems, dice, seed);
         }
         if let Some(gear) = &row.gear {
             if gear.vault {
-                let opener = opener?;
-                let wearer = (opener.subject.as_ref()?, opener.gear.as_ref());
-                return crate::gearcraft::vault_piece(content, wearer, seed);
+                let path = crate::gearcraft::vault_item(opener?.gear.as_ref(), seed)?;
+                return Some(ItemStack::new(items.get(&path)?.path.clone(), 1));
             }
             let def = items.get(gear.item.as_ref()?)?;
             let tuning = &content.data.tuning().gear;
@@ -933,7 +947,6 @@ impl LootboxBook {
             return Vec::new();
         };
         let opener = Opener {
-            subject: None,
             gear: None,
             class: class.map(str::to_owned),
             featured: None,
@@ -1021,10 +1034,8 @@ impl LootboxBook {
             .get(&crate::gear::generated_ring_path(item_type)?)?;
         let tuning = &content.data.tuning().gear;
         let mut made = crate::gear::roll(ring, rarity, rule.level, seed.rotate_left(17), tuning)?;
-        let qualities = i64::try_from(rule.qualities.len()).ok()?;
-        let quality = rule
-            .qualities
-            .get(usize::try_from(Dice(seed).below(qualities)).ok()?)?;
+        let qualities: Vec<_> = (1..).zip(&rule.qualities).collect();
+        let (place, (quality, _)) = *pick(&mut Dice(seed), &qualities, |(_, (_, p))| *p)?;
         let (name, n) = (
             libretrv_content::tables::item_type::name(item_type)?,
             word.name + level - 1,
@@ -1032,7 +1043,9 @@ impl LootboxBook {
         let key = |end| format!("$prefabs_loot_{name}_{n}_{quality}_{end}");
         let blueprint = word.blueprint.replace("{stat}", &stat.to_ascii_lowercase());
         made.look = Some(Appearance {
-            blueprint: blueprint.replace("{level}", &level.to_string()),
+            blueprint: blueprint
+                .replace("{level}", &level.to_string())
+                .replace("{quality}", &format!("{place:02}")),
             name_key: key("name"),
             description_key: key("desc"),
             appearance_type: -1,
@@ -1158,7 +1171,7 @@ fn gives<'a>((items, records): (&'a ItemCatalog, &GemTiers), row: &Row) -> Vec<&
     let one = |def: Option<&'a ItemDef>| def.into_iter().collect();
     match (&row.item, &row.gem, &row.gear) {
         (Some(item), None, None) => one(items.get(item).filter(|def| stacked(def, row.n))),
-        (None, Some(gem), None) if row.n.is_none() => gems((items, records), gem)
+        (None, Some(gem), None) if row.n.is_none() => gems((items, records), gem, ALL_CLASSES)
             .into_iter()
             .map(|(def, _)| def)
             .collect(),
@@ -1193,13 +1206,52 @@ fn class_items<'a>(items: &'a ItemCatalog, path: &str) -> Vec<&'a ItemDef> {
     items.items.iter().filter(named).collect()
 }
 
+/// An empowered gem of `rarity` bound to the class `class`, at level 1; `None` when the install has
+/// none.
+pub(crate) fn class_gem(
+    content: &WorldContent,
+    class: usize,
+    rarity: &str,
+    seed: u64,
+) -> Option<ItemStack> {
+    let row = GemRow {
+        element: None,
+        empowered: true,
+        rarity: Some(rarity.to_owned()),
+        tier: None,
+        concentrated: false,
+    };
+    let class = i64::try_from(class).ok()?;
+    let gems = gems((&content.items, &content.gem_tiers), &row, class);
+    made_gem(content, gems, &mut Dice(seed), seed)
+}
+
+/// One of `gems` made at level 1, as the forge makes a gem with no values of its own: which one
+/// with `dice`, its values from `seed`.
+fn made_gem(
+    content: &WorldContent,
+    gems: Vec<(&ItemDef, GemName)>,
+    dice: &mut Dice,
+    seed: u64,
+) -> Option<ItemStack> {
+    let def = crate::gems::draw(dice, gems, &GemChoice::default())?;
+    let own = def.gem.as_ref()?.tier;
+    let first = GemSpec {
+        level: Some(1),
+        ..GemSpec::default()
+    };
+    let made = crate::gems::make(def, own, content.gem_tiers.get(own), &first, seed).ok()?;
+    Some(ItemStack::new(def.path.clone(), 1).with_data(ItemData::Gem(made)))
+}
+
 /// The gems of `gem`: the install's gems its prefab names ([`GemName`]) of its element, plain or
 /// empowered as it says. Their rarity's tag ([`rarity_tag`] of [`ItemDef::effective_rarity`])
 /// begins with its rarity's word. They are of its tier, a tier `records` holds, so that each can
-/// be made.
+/// be made. And they are bound to `class`, or to none with [`ALL_CLASSES`].
 fn gems<'a>(
     (items, records): (&'a ItemCatalog, &GemTiers),
     gem: &GemRow,
+    class: i64,
 ) -> Vec<(&'a ItemDef, GemName)> {
     let fits = |(def, name): &(&ItemDef, GemName)| {
         let tier = def.gem.as_ref().map(|own| own.tier);
@@ -1209,6 +1261,7 @@ fn gems<'a>(
             && name.ability.is_some() == gem.empowered
             && gem.tier.is_none_or(|wanted| tier == Some(wanted))
             && gem.rarity.as_deref().is_none_or(rarity)
+            && (def.gem.as_ref()).is_some_and(|own| own.class == class)
             && made
     };
     let named = items.under("item/gem/").filter(|def| def.gem.is_some());
@@ -1233,7 +1286,9 @@ fn gem_tier_table(
     rule: &GemTierRule,
     tag: &str,
 ) -> Option<Table> {
-    let (colour, tiers) = tag.strip_prefix(GEM_TAGS)?.split_once("_tier")?;
+    let tag = tag.strip_prefix(GEM_TAGS)?;
+    let (seen, sparks) = (rule.tags.get(tag), rule.sparks.get(tag));
+    let (colour, tiers) = tag.split_once("_tier")?;
     let colour = rule.colours.get(colour)?;
     let (tiers, dust) = match tiers.strip_suffix("_nodust") {
         Some(tiers) => (tiers, false),
@@ -1246,11 +1301,17 @@ fn gem_tier_table(
         }
         None => vec![tiers.parse().ok()?],
     };
+    let higher = if seen.is_some() { rule.higher } else { half() };
     let mut gems = Vec::new();
     for &element in &colour.elements {
         for &tier in &tiers {
             // A tier of no plain gem gives the concentrated ones of it.
             let gem = |concentrated| Row {
+                p: match tiers[..] {
+                    [_, high] if tier == high => higher,
+                    [_, _] => 100.0 - higher,
+                    _ => 100.0,
+                },
                 gem: Some(GemRow {
                     element: Some(element),
                     empowered: false,
@@ -1266,21 +1327,24 @@ fn gem_tier_table(
         }
     }
     let item = |item: &str, n| Row {
+        p: 100.0,
         item: Some(item.to_owned()),
         n,
         ..Row::default()
     };
     let amount = rule.dust.range(..=tiers[0]).next_back();
-    let amount = amount.map(|(_, &amount)| [amount, amount]);
+    let amount = seen.or(amount.map(|(_, amount)| amount));
+    let amount = amount.map(|&amount| [amount, amount]);
     let dusts = colour.elements.iter().filter_map(|e| rule.elements.get(e));
     let mut others: Vec<Row> = Vec::new();
     if dust {
         others.extend(dusts.clone().map(|dusts| item(&dusts.dust, amount)));
     }
-    if dust && tiers[0] >= colour.sparks {
-        others.extend(dusts.map(|dusts| item(&dusts.sparks, None)));
+    let sparks = sparks.map(|&amount| [amount, amount]);
+    if dust && (sparks.is_some() || seen.is_none() && tiers[0] >= colour.sparks) {
+        others.extend(dusts.map(|dusts| item(&dusts.sparks, sparks)));
     }
-    // Each share by the split, each row of a share alike; the gems all of it without dust.
+    // Each share by the split, a gem's by its tier and the others alike; the gems all of it without dust.
     let gem_share = if others.is_empty() {
         100.0
     } else {
@@ -1288,11 +1352,15 @@ fn gem_tier_table(
     };
     let mut rows = Vec::new();
     for (share, part) in [(gem_share, &gems), (rule.split.dust, &others)] {
-        let p = share / part.len().max(1) as f64;
-        rows.extend(part.iter().map(|row| Row { p, ..row.clone() }));
+        let whole: f64 = part.iter().map(|row| row.p).sum();
+        rows.extend(part.iter().map(|row| Row {
+            p: share * row.p / whole,
+            ..row.clone()
+        }));
     }
     Some(Table {
         src: rule.src,
+        share: None,
         rows,
         each: Vec::new(),
     })
@@ -1348,27 +1416,13 @@ fn open(
         return None;
     }
     let given = book.draw(content, lockbox, rule, opener, seed);
-    let given = given.and_then(|(stack, reward, lucky)| {
-        Some((inventory.add(&stack, items, ids, now).ok()?, reward, lucky))
-    });
-    let Some((added, reward, lucky)) = given else {
+    let given = given
+        .and_then(|(stack, reward)| Some((inventory.add(&stack, items, ids, now).ok()?, reward)));
+    let Some((added, reward)) = given else {
         warn!(tags = ?lockbox.tiers, "a lockbox open that drew nothing it could give, refused");
         return None;
     };
     update.merge(added);
-    // A Lucky! Vault's bonus Vaults go to the bag beside the reward, the window showing the
-    // reward alone; one that finds no room is not given.
-    if lucky {
-        let subject = opener.subject.as_ref();
-        let bonus = subject
-            .map(|subject| crate::gearcraft::vault_bonus(content, subject, seed.rotate_left(7)));
-        for stack in bonus.into_iter().flatten() {
-            match inventory.add(&stack, items, ids, now) {
-                Ok(added) => update.merge(added),
-                Err(refusal) => debug!(?refusal, "a Lucky! Vault's bonus not given"),
-            }
-        }
-    }
     Some((update, reward))
 }
 
@@ -1438,13 +1492,11 @@ impl Registry {
         let usable = player.inventory.usable(slot.item.id).is_some();
         let rule = rule.filter(|rule| usable && book.serves(lockbox, rule));
         let wearer = self.wearer(session);
-        let subject = Subject::of(self, session, content.data.vault_route());
         let class = content
             .classes
             .get(player.class)
             .map(|entry| entry.key.clone());
         let opener = Opener {
-            subject: Some(subject.ok_or(InventoryError::NotInWorld)?),
             gear: wearer.map_err(|_| InventoryError::NotInWorld)?.gear,
             class,
             featured: self.featured.clone(),

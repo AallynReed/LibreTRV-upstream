@@ -196,7 +196,7 @@ fn interrupt_keeps_batch_rest() {
 }
 
 #[test]
-fn instant_batch_takes_one_tick() {
+fn instant_batch_makes_one_a_step() {
     // A recipe of a live event, which no world holds.
     let festive = Recipe {
         id: "recipe_zq_festive_dust".into(),
@@ -250,7 +250,7 @@ fn instant_batch_takes_one_tick() {
     let inventory = t.registry.inventory(SessionId(1)).unwrap();
     assert_eq!((inventory.count_of(ORE), inventory.count_of(LAMP)), (2, 0));
 
-    // 100 items of no time: all of them at the first tick.
+    // 100 items of no time: one each 40 ms, the first at the first tick.
     t.registry
         .grant_items(&mut t.store, alice, &[ItemStack::new(ORE, 100)], &[])
         .unwrap();
@@ -261,8 +261,15 @@ fn instant_batch_takes_one_tick() {
         told(&events, 1),
         [
             Told::Started("recipe_zq_dust".into(), 100),
-            Told::Made(100, Some(CraftEnd::Completed)),
+            Told::Made(1, None),
         ]
+    );
+    let events = t.registry.tick(now + ms(400));
+    assert_eq!(told(&events, 1), [Told::Made(10, None)]);
+    let events = t.registry.tick(now + ms(4000));
+    assert_eq!(
+        told(&events, 1),
+        [Told::Made(100, Some(CraftEnd::Completed))]
     );
     let inventory = t.registry.inventory(SessionId(1)).unwrap();
     assert_eq!(
@@ -318,18 +325,21 @@ fn completion_effect_per_item() {
             t.registry.begin_craft(at, &craft(recipe, count), now),
             Ok(count)
         );
-        now += ms(40);
-        let events = t.registry.tick(now);
+        let mut events = Vec::new();
+        for _ in 0..count {
+            now += ms(40);
+            events.extend(t.registry.tick(now));
+        }
         let added = (to(&events, 1).into_iter())
             .filter(
                 |event| matches!(event, WorldEvent::EffectAdded { prefab, .. } if prefab == CHARM),
             )
             .count();
-        let all_time = (to(&events, 1).into_iter()).find_map(|event| match event {
+        let told = (to(&events, 1).into_iter()).filter_map(|event| match event {
             WorldEvent::Crafted { progress, .. } => progress.all_time,
             _ => None,
         });
-        (added, all_time)
+        (added, told.collect::<Vec<_>>())
     };
     let entry = |at, len, count, added: Option<&str>| AllTime {
         at,
@@ -340,13 +350,16 @@ fn completion_effect_per_item() {
     let (charm_id, dust_id) = ("recipe_zq_charmed_dust", "recipe_zq_dust");
     assert_eq!(
         run(&mut t, dust_id, 1),
-        (0, Some(entry(0, 1, 1, Some(dust_id))))
+        (0, vec![entry(0, 1, 1, Some(dust_id))])
     );
     assert_eq!(
         run(&mut t, charm_id, 2),
-        (2, Some(entry(1, 2, 2, Some(charm_id))))
+        (
+            2,
+            vec![entry(1, 2, 1, Some(charm_id)), entry(1, 2, 2, None)]
+        )
     );
-    assert_eq!(run(&mut t, charm_id, 1), (1, Some(entry(1, 2, 3, None))));
+    assert_eq!(run(&mut t, charm_id, 1), (1, vec![entry(1, 2, 3, None)]));
     let crafted = t.registry.crafting(at).unwrap().crafted().to_vec();
     let counts: Vec<_> = (crafted.iter())
         .map(|entry| (entry.recipe.as_str(), entry.count))
@@ -400,7 +413,9 @@ fn clubit_mint_gives_nine_pinatas() {
     let now = Instant::now();
     assert_eq!(t.registry.begin_craft(SessionId(1), &craft, now), Ok(100));
     t.registry.take_bag_reports();
-    t.registry.tick(now + ms(40));
+    for made in 1..=100 {
+        t.registry.tick(now + ms(40 * made));
+    }
     let reports = t.registry.take_bag_reports();
     let used: u32 = (reports.iter().flat_map(|(_, report)| &report.used))
         .filter(|stack| stack.prefab == AUTO)
@@ -1077,6 +1092,9 @@ fn vault_trees() -> Vec<Prefab> {
     trees
 }
 
+/// A Pureforged item's path before its slot.
+const PUREFORGED: &str = "item/consumable/gearcrafting/vault/";
+
 /// The Block Elements of the vault's common draw (data/lootboxes.yaml), its uncommon's too.
 const BLOCK_ELEMENT: &str = "item/crafting/gearcrafting/block_element";
 
@@ -1151,7 +1169,14 @@ fn vault_open_holding(
         stackable: true,
         ..ItemDef::new(GEARCRAFTERS_VAULT)
     };
-    let items = pieces.into_iter().chain([vault, element, bonus]).collect();
+    let pureforged = ["hat", "face", "weapon_staff"].map(|slot| ItemDef {
+        category: "Items".into(),
+        stackable: true,
+        ..ItemDef::new(&format!("{PUREFORGED}{slot}"))
+    });
+    let items = (pieces.into_iter().chain(pureforged))
+        .chain([vault, element, bonus])
+        .collect();
     let items = ItemCatalog::from_items(items);
     let book = LootboxBook::load(&items, &base.gem_tiers, LootboxData::builtin());
     let data = Data::builtin();
@@ -1216,6 +1241,18 @@ fn vault_open_holding(
             .any(|out| matches!(out.event, WorldEvent::LockboxOpened { .. }))
     );
     let inventory = t.registry.inventory(at).unwrap();
+    let (.., lucky) = (inventory.items())
+        .find(|(.., slot)| slot.item.prefab.starts_with(PUREFORGED))
+        .expect("a Pureforged item");
+    let lucky = i64::try_from(lucky.item.id.0).unwrap();
+    // Refused, the item kept, where its splitter gives the opener nothing.
+    let used = t.registry.use_gearcraft_item(at, lucky, 7, Instant::now());
+    let kept = t.registry.inventory(at).unwrap();
+    let kept = kept
+        .items()
+        .any(|(.., slot)| slot.item.prefab.starts_with(PUREFORGED));
+    assert_eq!(used.is_ok(), !kept);
+    let inventory = t.registry.inventory(at).unwrap();
     let mut made = inventory
         .items()
         .filter(|(.., slot)| slot.item.prefab.starts_with("equipment/"));
@@ -1232,7 +1269,7 @@ fn vault_open_holding(
     (piece, left, inventory.count_of(BLOCK_ELEMENT), bonus)
 }
 
-/// The Gearcrafter's Vault's Lucky! piece follows the opener's Gearcrafting tier and power rank
+/// The piece of the Gearcrafter's Vault's Lucky! item, used, follows the opener's Gearcrafting tier and power rank
 /// through loot.yaml's route. On the official route, Brightforge at 2,000 gives a Radiant 3 to 5
 /// hat, face or staff at the vault stars. The souls route caps the same opener at Shadow 3 to 5.
 /// Novice gives Epic.
@@ -1255,9 +1292,7 @@ fn lucky_piece_follows_route() {
         );
     }
     // Gearcrafting 50 is the second tier, which the made-up trees skip.
-    let (piece, left, elements) = vault_open(VaultRoute::Official, 50);
-    assert_eq!((piece, left), (None, 0));
-    assert!((3..=5).contains(&elements), "{elements} Block Elements");
+    assert_eq!(vault_open(VaultRoute::Official, 50), (None, 0, 0));
     // Vaunted Vaulter I and III held (the made-up leaves test each tag alone): a Lucky! piece
     // brings 1 + 2 Vaults (loot_tags.yaml); no Lucky! piece, none.
     let held = [

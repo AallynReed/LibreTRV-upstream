@@ -2,12 +2,14 @@
 //! configuration, `trvd content-pack --out DIR` writes a content pack of the install, and `trvd
 //! auth init` writes the keys for local accounts. The `libretrvd` library does the work.
 
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use clap::Parser;
-use libretrvd::cli::{AuthCommand, Cli, Command};
+use libretrvd::cli::{AuthCommand, Cli, ClientCommand, Command};
+use libretrvd::client_release;
 use libretrvd::notify::StartGrace;
 use libretrvd::{Config, Notifier, ServerBuilder, SystemdNotifier, logging, startup};
 use tracing::{error, info, warn};
@@ -25,13 +27,21 @@ fn main() -> ExitCode {
         Some(Command::ContentPack { out }) => {
             libretrvd::content_pack::write_content_pack(&cli.config, out, &mut stdout)
         }
-        Some(Command::Auth(command)) => {
-            let config = match Config::load(&cli.config) {
+        Some(Command::ResetPlayers { yes }) => {
+            let config = match load(&cli.config) {
                 Ok(config) => config,
-                Err(error) => {
-                    eprintln!("trvd: {error}");
-                    return ExitCode::from(EXIT_CONFIG);
-                }
+                Err(code) => return code,
+            };
+            let done = libretrvd::reset_players::reset_players(&config, *yes, &mut stdout);
+            if let Err(error) = &done {
+                eprintln!("trvd: {error}");
+            }
+            done.is_ok()
+        }
+        Some(Command::Auth(command)) => {
+            let config = match load(&cli.config) {
+                Ok(config) => config,
+                Err(code) => return code,
             };
             match command {
                 AuthCommand::Init { force } => {
@@ -40,6 +50,7 @@ fn main() -> ExitCode {
                 AuthCommand::Kit { out } => libretrvd::write_launch_kit(&config, out, &mut stdout),
             }
         }
+        Some(Command::Client(command)) => client(command),
         None => return run(&cli),
     };
     if done {
@@ -49,13 +60,32 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(cli: &Cli) -> ExitCode {
-    let config = match Config::load(&cli.config) {
-        Ok(config) => config,
-        Err(error) => {
-            eprintln!("trvd: {error}");
-            return ExitCode::from(EXIT_CONFIG);
+fn load(path: &Path) -> Result<Config, ExitCode> {
+    Config::load(path).map_err(|error| {
+        eprintln!("trvd: {error}");
+        ExitCode::from(EXIT_CONFIG)
+    })
+}
+
+fn client(command: &ClientCommand) -> bool {
+    let done = match command {
+        ClientCommand::Install { from, into, key } => client_release::install(from, into, key),
+        ClientCommand::Newest => {
+            let answer = std::io::read_to_string(std::io::stdin()).unwrap_or_default();
+            client_release::newest(&answer).map(|(version, tar)| format!("{version}\n{tar}"))
         }
+    };
+    match done {
+        Ok(ref said) => println!("{said}"),
+        Err(ref error) => eprintln!("trvd: {error}"),
+    }
+    done.is_ok()
+}
+
+fn run(cli: &Cli) -> ExitCode {
+    let config = match load(&cli.config) {
+        Ok(config) => config,
+        Err(code) => return code,
     };
     let exemptions = logging::Exemptions::from_config(&cli.config, &config);
     let telemetry = config.telemetry.enabled;
@@ -151,7 +181,8 @@ fn run(cli: &Cli) -> ExitCode {
             .everdark(config.world.everdark)
             .drowned(config.world.drowned)
             .skylands(config.world.skylands)
-            .tiny_quests(config.world.tiny_quests);
+            .tiny_quests(config.world.tiny_quests)
+            .battle_block(config.world.battle_block);
         if let Some(kits) = prepared.cave_kits {
             builder = builder.cave_kits(kits);
         }

@@ -1,6 +1,7 @@
 //! The target's side of every hit and heal, and the effects' hits ([`crate::combat`]).
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use libretrv_content::tables::{
@@ -9,8 +10,9 @@ use libretrv_content::tables::{
 };
 use tracing::debug;
 
-use super::{Death, Health, Sim};
+use super::{Cleared, Death, Health, Sim};
 use crate::ability_entities::{DEATH_LINGER, root_of};
+use crate::battle_block::{self, Blocked};
 use crate::class::ClassId;
 use crate::combat::{
     CLASS_PREFERRED, CombatStats, Dealt, Dice, HitForm, HitKind, OUTGOING_DAMAGE, PreferredType,
@@ -25,7 +27,7 @@ use crate::effects::{
 };
 use crate::events::{EntityId, Outgoing, SessionId, Tombstone, WorldEvent};
 use crate::mobs::base_stats;
-use crate::stats::MAX_HEALTH;
+use crate::stats::{JACKPOT_EXPERIENCE, MAX_HEALTH};
 use crate::worlds::ZoneLevel;
 
 /// The tag of a mob whose kill counts for nothing (values: a zone spawn's f18).
@@ -447,6 +449,8 @@ enum Wounded {
     Hurt,
     /// A lethal hit left it at 1, by the death save.
     Saved,
+    /// A lethal hit took a Battle Block, with this many left.
+    Blocked(i64),
     /// It died.
     Killed,
     /// With deaths off, it was knocked out: whole again.
@@ -1396,11 +1400,21 @@ impl Sim {
         let dealer = &struck.hit.dealer;
         let mobs = self.ents.brain.contains_key(&dealer.root);
         let saveless = mobs && struck.hit.damage.passes_shields;
-        let blow = (amount, saveless, struck.moved);
+        let on = self.content.battle_block_on.load(Ordering::Relaxed);
+        // The look through the players only where it matters.
+        let spared = on && !saveless && !self.players.values().any(|p| p.entity == dealer.root);
+        let blow = (amount, saveless, spared, struck.moved);
         let Some((before, after, wounded)) = self.wound(session, blow, struck.now) else {
             return true;
         };
         let saved = wounded == Wounded::Saved;
+        let blocked = match wounded {
+            Wounded::Blocked(left) => Some(Blocked {
+                left,
+                hurt: before > after,
+            }),
+            _ => None,
+        };
         let ended = matches!(wounded, Wounded::Killed | Wounded::KnockedOut);
         if ended && !matches!(dealer.kind, HitKind::Mob | HitKind::Trap) {
             debug!(attacker = %dealer.entity, victim = %struck.target, ?wounded, "a player's hit to 0");
@@ -1433,11 +1447,16 @@ impl Sim {
             attacker: dealer.entity,
             kind: dealer.kind,
             health_after: after,
-            // A save sends the whole blow, above the last sent health.
-            amount: if saved { amount } else { before - after },
+            // A save sends the whole blow, above the last sent health, and so does a block.
+            amount: if saved || blocked.is_some() {
+                amount
+            } else {
+                before - after
+            },
             critical: struck.critical,
             text: struck.hit.damage.text,
             saved: saved.then_some(struck.now),
+            blocked,
             form: struck.hit.form,
             push,
         };
@@ -1477,11 +1496,13 @@ impl Sim {
     fn wound(
         &mut self,
         session: SessionId,
-        (amount, saveless, moved): (f64, bool, bool),
+        (amount, saveless, spared, moved): (f64, bool, bool, bool),
         now: Instant,
     ) -> Option<(f64, f64, Wounded)> {
         let combat = &self.content.data.tuning().combat;
         let deaths = self.deaths;
+        let block_on = self.content.battle_block_on.load(Ordering::Relaxed);
+        let spared = spared && block_on && battle_block::used_in(self.world_type);
         let player = self.players.get_mut(&session)?;
         let vitals = self.ents.vitals.get_mut(&player.entity)?;
         player.regenerate(vitals, now);
@@ -1489,6 +1510,14 @@ impl Sim {
         let lived = vitals
             .lower(amount, PLAYER_LEAST)
             .map(|after| (after, Wounded::Hurt))
+            .or_else(|| {
+                if spared && player.explorer.is_none() {
+                    let left = player.spend_block()?;
+                    vitals.now = PLAYER_LEAST;
+                    return Some((PLAYER_LEAST, Wounded::Blocked(left)));
+                }
+                None
+            })
             .or_else(|| {
                 let due = before >= vitals.max * SAVE_SHARE
                     || player
@@ -1567,7 +1596,8 @@ impl Sim {
             .vitals
             .get(&victim)
             .map_or(0.0, |vitals| vitals.max);
-        let Some((before, after, wounded)) = self.wound(session, (amount, true, true), now) else {
+        let Some((before, after, wounded)) = self.wound(session, (amount, true, false, true), now)
+        else {
             return Vec::new();
         };
         let hurt = WorldEvent::PlayerHurt {
@@ -1579,6 +1609,7 @@ impl Sim {
             critical: false,
             text: 0,
             saved: None,
+            blocked: None,
             form,
             push: None,
         };
@@ -1603,7 +1634,7 @@ impl Sim {
     ) -> Option<WorldEvent> {
         let player = self.players.get(&session)?;
         match wounded {
-            Wounded::Hurt | Wounded::Saved => None,
+            Wounded::Hurt | Wounded::Saved | Wounded::Blocked(_) => None,
             Wounded::Killed => {
                 let fell_at = player.position.to_array();
                 // A cave handles its own deaths: no tombstone, no respawn (crate::geode::hooks).
@@ -1646,13 +1677,14 @@ impl Sim {
 
     /// Grants the experience of `kills` kills at `zone` that count for the player of `session`. It
     /// is `xp.kill` from tuning.yaml at the zone level its class counts ([`Xp::counted`] with
-    /// `level_cap`). For the boss of a lair or a dungeon (`boss`) it is times `xp.boss`'s kills.
+    /// `level_cap`). For the boss of a lair or a dungeon (`boss`) it is times `xp.boss`'s kills,
+    /// and for a mob whose prefab says its `share` (0x4E f11) times that.
     /// It is sent to every player present ([`Sim::experience`]).
     pub(crate) fn kill_experience(
         &mut self,
         session: SessionId,
         zone: ZoneLevel,
-        boss: Option<KitClass>,
+        (boss, share): (Option<KitClass>, Option<f32>),
         kills: u32,
     ) -> Vec<Outgoing> {
         let xp = &self.content.data.tuning().xp;
@@ -1660,28 +1692,29 @@ impl Sim {
             Some(KitClass::Large) => xp.boss.dungeon,
             Some(_) => xp.boss.lair,
             None => 1.0,
-        };
+        } * share.map_or(1.0, f64::from);
         let capped = xp.level_cap;
         self.experience(session, (Row::Kill, capped), zone, times, kills)
     }
 
-    /// Grants the experience of clearing a lair or a dungeon of `class` at `zone` to the player of
-    /// `session`. It is `xp.lair` from tuning.yaml at the zone level its class counts. Or it is
-    /// `per_kill` times its `xp.kill` where the world's file gives that
-    /// (`Instance::lair_per_kill`). It is capped as a kill's while `cap_clears`, and
-    /// `dungeon_factor` times that for a large dungeon.
+    /// Grants the experience of `cleared` at `zone` to the player of `session`. It is `xp.lair`
+    /// from tuning.yaml at the zone level its class counts. Or it is `per_kill` times its
+    /// `xp.kill` where the world's file gives that (`Instance::lair_per_kill`). It is capped as a
+    /// kill's while `cap_clears`, and times `room_factor`, `dungeon_factor` or
+    /// `colosseum_factor` for what is no lair.
     pub(crate) fn clear_experience(
         &mut self,
         session: SessionId,
         zone: ZoneLevel,
-        class: KitClass,
+        cleared: Cleared,
         per_kill: Option<f64>,
     ) -> Vec<Outgoing> {
         let xp = &self.content.data.tuning().xp;
-        let times = if class == KitClass::Large {
-            xp.dungeon_factor
-        } else {
-            1.0
+        let times = match cleared {
+            Cleared::Room => xp.room_factor,
+            Cleared::Lair => 1.0,
+            Cleared::Large => xp.dungeon_factor,
+            Cleared::Colosseum => xp.colosseum_factor,
         };
         let capped = xp.level_cap && xp.cap_clears;
         match per_kill {
@@ -1743,6 +1776,7 @@ impl Sim {
 
     /// Grants `times` the amount of `row` at the zone level the player of `session` counts at
     /// `zone`. That level is [`Xp::counted`], at most its active class's level while `capped`.
+    /// At `xp.jackpot`'s chance it pays its `times`.
     /// The amount is times the difficulty pay of `zone` over that level
     /// ([`crate::data::Above::factor`]). It is also times its ExperienceBoost modifiers' factor
     /// ([`crate::stats::StatSheet::experience_factor`]), slowed ([`Xp::slowed`]).
@@ -1770,7 +1804,11 @@ impl Sim {
         };
         let above = xp.above.factor(zone, counted, data.mob_tiers());
         let official = f64::from(row[usize::from(counted.get())]) * times * above;
-        let amount = xp.slowed(official * self.experience_factor(player));
+        let boosted = official * self.experience_factor(player);
+        let jackpot = xp.jackpot;
+        let chance = jackpot.chance + f64::from(player.stats.value(JACKPOT_EXPERIENCE));
+        let won = f64::from(self.jackpots.unit()) * 100.0 < chance;
+        let amount = xp.slowed(boosted * if won { jackpot.times } else { 1.0 });
         if amount == 0 && kills == 0 {
             return Vec::new();
         }

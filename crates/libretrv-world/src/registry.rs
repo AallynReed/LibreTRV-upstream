@@ -336,6 +336,8 @@ pub struct PlayerSeed {
     /// The player's progress in its classes ([`crate::progress`]), from the host's records; a
     /// class it lacks starts at [`Progress::START`]. Empty by [`PlayerSeed::new`].
     pub progress: BTreeMap<ClassId, Progress>,
+    /// The Battle Block of its classes ([`crate::battle_block`]), from the host's records.
+    pub battle_blocks: BTreeMap<ClassId, i64>,
     /// The subclass of each class that has one ([`Registry::set_subclass`]), from the host's
     /// records. None by [`PlayerSeed::new`].
     pub subclasses: BTreeMap<ClassId, ClassId>,
@@ -392,6 +394,7 @@ impl PlayerSeed {
             privilege: 0,
             columns: true,
             progress: BTreeMap::new(),
+            battle_blocks: BTreeMap::new(),
             subclasses: BTreeMap::new(),
             inventory: Inventory::new(),
             starter_items: Vec::new(),
@@ -411,6 +414,13 @@ impl PlayerSeed {
     #[must_use]
     pub fn with_loading(mut self, loading: bool) -> Self {
         self.loading = loading;
+        self
+    }
+
+    /// This seed with the Battle Block of the player's classes (see [`PlayerSeed::battle_blocks`]).
+    #[must_use]
+    pub fn with_blocks(mut self, blocks: BTreeMap<ClassId, i64>) -> Self {
+        self.battle_blocks = blocks;
         self
     }
 
@@ -957,6 +967,8 @@ pub enum Act {
         /// The mob's tags.
         tags: Vec<String>,
     },
+    /// A Rampage's boss died within its reach ([`crate::rampages`]); each player there counts it.
+    RampageKilled,
     /// Loot pieces Magic Find tried were dealt to it (`Registry::drop_each`).
     PiecesDealt {
         /// How many.
@@ -1126,11 +1138,15 @@ pub fn stops_idle(kind: WorldKind) -> bool {
 
 /// Whether `world` is past `lifetime` from its making at the Unix second `now`: only a hub, an
 /// adventure world, the Sky Realm or a tutorial world expires; the Shadow Tower's lobby and runs
-/// do not.
+/// do not. A world whose biomes rotate also expires with its turn ([`TierWorld::made_at`]).
 pub fn world_expired(world: &World, lifetime: Option<std::time::Duration>, now: i64) -> bool {
     let Some(lifetime) = lifetime else {
         return false;
     };
+    let turned = |made: TierWorld| made.made_at(now).turn != made.turn;
+    if !world.kind.is_club() && TierWorld::of_row(world).is_some_and(turned) {
+        return true;
+    }
     let lifetime = i64::try_from(lifetime.as_secs()).unwrap_or(i64::MAX);
     matches!(
         world.kind,
@@ -1842,12 +1858,19 @@ impl Registry {
         actor: Actor,
         spec: &WorldSpec<'_>,
     ) -> Result<World, WorldError> {
+        // As the stored world will read ([`TierWorld::of_row`]), its biomes' turn included.
+        let at = std::time::UNIX_EPOCH.elapsed().map_or(0, |at| at.as_secs());
+        let at = i64::try_from(at).unwrap_or(i64::MAX);
+        let spec = WorldSpec {
+            tier: spec.tier.map(|tier| tier.made_at(at)),
+            ..*spec
+        };
         if let Some(tier) = spec.tier {
             tier.recipe()?.validate()?;
         }
-        let setup = self.factory.setup(spec)?;
-        let world = self.create_with(store, actor, spec, &setup)?;
-        self.made = Some(Made::of(&world, spec, setup));
+        let setup = self.factory.setup(&spec)?;
+        let world = self.create_with(store, actor, &spec, &setup)?;
+        self.made = Some(Made::of(&world, &spec, setup));
         Ok(world)
     }
 
@@ -3255,6 +3278,7 @@ impl Registry {
                 death: None,
                 columns: seed.columns,
                 progress: seed.progress,
+                battle_blocks: seed.battle_blocks,
                 subclasses: seed.subclasses,
                 inventory,
                 stats,
@@ -3799,6 +3823,51 @@ impl Registry {
         if let Some(player) = self.player_mut(session) {
             player.chosen_block = at;
         }
+    }
+
+    /// `session`'s player took the block `item` of its build bag up again: a music block becomes
+    /// the next of its kind.
+    pub fn turn_block(&mut self, session: SessionId, item: u64) {
+        let content = Arc::clone(&self.content);
+        let Some(player) = self.player_mut(session) else {
+            return;
+        };
+        let Some(bag) = player.inventory.container(ContainerKind::Build) else {
+            return;
+        };
+        let held = |at: usize, id: u64| bag.get(at).filter(|slot| slot.item.id.0 == id);
+        player
+            .turned_blocks
+            .retain(|&(at, id), _| held(at, id).is_some());
+        let found = bag.slots().enumerate().find_map(|(at, slot)| {
+            let slot = slot.as_ref().filter(|slot| slot.item.id.0 == item)?;
+            Some((at, &slot.item.prefab))
+        });
+        let Some((at, prefab)) = found else {
+            return;
+        };
+        let blocks = &content.blocks;
+        let material = blocks.item_block(prefab).and_then(|id| blocks.material(id));
+        let Some(cell) = material.and_then(material_cell) else {
+            return;
+        };
+        let value = player.turned_blocks.get(&(at, item)).copied();
+        let value = value.unwrap_or(cell.data & MATERIAL_BITS);
+        if let Some(next) = crate::instance::press::taken_again(cell.kind, value) {
+            player.turned_blocks.insert((at, item), next);
+        }
+    }
+
+    /// The value of the block `item` that `session`'s player chose, where it differs from its
+    /// prefab's ([`Registry::turn_block`]).
+    #[must_use]
+    pub fn turned_value(&self, session: SessionId, item: &str) -> Option<u32> {
+        let player = self.player(session)?;
+        let at = player.chosen_block?;
+        let slot = player.inventory.container(ContainerKind::Build)?.get(at)?;
+        let chosen = slot.item.prefab.eq_ignore_ascii_case(item);
+        let turned = player.turned_blocks.get(&(at, slot.item.id.0)).copied();
+        turned.filter(|_| chosen)
     }
 
     /// Builds the framework whose blocks are `cells` ([`crate::frameworks`]) for `session`'s
@@ -4495,6 +4564,11 @@ impl Registry {
                 };
                 kill_acts.push((killer, killed));
             }
+            let rampage = crate::rampages::RAMPAGE_TAG;
+            if kills > 0 && death.tags.iter().any(|tag| tag == rampage) {
+                let shared = sharers.iter().map(|&sharer| (sharer, Act::RampageKilled));
+                kill_acts.extend(shared);
+            }
             let row = (content.data.by_prefab(&death.prefab)).map(|kind| content.data.mob(kind));
             let paid = crate::kill_quests::pays(row, &death.tags);
             if kills > 0 && paid {
@@ -4510,7 +4584,12 @@ impl Registry {
                             let (mob, prefab) = (death.mob, &death.prefab);
                             crate::delves::xp::kill(instance, sharer, mob, prefab, zone.get(), own)
                         }
-                        None => instance.sim.kill_experience(sharer, zone, death.boss, own),
+                        None => {
+                            let prefab = content.prefabs.get(&death.prefab);
+                            let share = prefab.and_then(|prefab| prefab.xp_share);
+                            let pay = (death.boss, share);
+                            instance.sim.kill_experience(sharer, zone, pay, own)
+                        }
                     };
                     events.extend(gained);
                 }
@@ -4822,10 +4901,12 @@ impl Registry {
                 .and_then(|item| item.loot)
                 .map_or(1, |loot| loot.count as u32);
             let wearer = self.wearer(session).ok();
+            let class = self.player(session).map(|player| player.class);
             let (days, patron) = self.loot_days(session, now);
             let roll_at = RollAt {
                 pieces: pieces.max(1),
                 wearer: wearer.as_ref(),
+                class: class.map(|class| self.class_block(class)),
                 days,
                 patron,
                 source: Some(crate::loot_tags::Source::Vault),
@@ -5541,7 +5622,9 @@ impl Registry {
                 debug!(rule, "a chosen block refused by its placement rules");
                 continue;
             }
-            let word = (cell.data & MATERIAL_BITS) | (laying.bits & !MATERIAL_BITS);
+            let value = self.turned_value(session, &item);
+            let value = value.unwrap_or(cell.data & MATERIAL_BITS);
+            let word = value | (laying.bits & !MATERIAL_BITS);
             let word = (word != cell.data).then_some(word);
             let block = Block::Palette(id);
             match self.place_held_block(session, laying.pos, block, &item, word) {
@@ -6400,6 +6483,7 @@ impl Registry {
                 }),
                 columns: player.columns,
                 progress: player.progress,
+                battle_blocks: player.battle_blocks,
                 subclasses: player.subclasses,
                 inventory: player.inventory,
                 // Its rescaler stays behind, as its client's stats component does.

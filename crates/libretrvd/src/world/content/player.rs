@@ -84,6 +84,8 @@ pub struct PlayerProfile {
     /// (riding, gliding, building; `crate::world::actions`): while any is set its weapon is off
     /// its model.
     pub weapon_hidden: i64,
+    /// The rides its player made delve usable, by item path (0x84 field 4).
+    pub delve_rides: BTreeSet<String>,
     /// The model of the fishing pole in its hand while it fishes, "" for none: a part at the
     /// rig's `AP_pole` (`libretrv_world::fishing`; `FUN_1406d36c0`). Its weapon is off its
     /// model then, as `weapon_hidden` holds [`super::POLE_HIDES_WEAPON`].
@@ -170,6 +172,8 @@ pub struct PlayerProfile {
     /// Its account's NPC store purchases by offer key, 0xA6 f15
     /// ([`crate::protocol::npc_purchase_counts`]); none for the client's defaults.
     pub npc_purchases: BTreeMap<String, i64>,
+    /// The Battle Block of its classes, by wire number (0x14 f14); none while it is off.
+    pub blocks: BTreeMap<i64, i64>,
     /// Its account's carry limit expansions, its own 0x3C4 f0
     /// (`protocol::item_expansions_body`); none for the client's defaults.
     pub item_expansions: libretrv_world::item_limits::Expansions,
@@ -441,6 +445,7 @@ impl PlayerProfile {
             recent: RecentLists::default(),
             heads: BTreeMap::new(),
             weapon_hidden: 0,
+            delve_rides: BTreeSet::new(),
             pole: String::new(),
             costumes: BTreeMap::new(),
             secondary: BTreeMap::new(),
@@ -471,6 +476,7 @@ impl PlayerProfile {
             flash: false,
             referrals: 0,
             npc_purchases: BTreeMap::new(),
+            blocks: BTreeMap::new(),
             item_expansions: BTreeMap::new(),
             club_badge: libretrv_world::clubs::Badge::default(),
             claims: Vec::new(),
@@ -866,6 +872,13 @@ impl PlayerProfile {
         self
     }
 
+    /// This profile with the rides its player made delve usable.
+    #[must_use]
+    pub fn with_delve_rides(mut self, rides: BTreeSet<String>) -> Self {
+        self.delve_rides = rides;
+        self
+    }
+
     /// This profile with its weapon's hide bits (see [`PlayerProfile::weapon_hidden`]).
     #[must_use]
     pub fn with_weapon_hidden(mut self, hidden: i64) -> Self {
@@ -926,6 +939,13 @@ impl PlayerProfile {
     #[must_use]
     pub fn with_favorites(mut self, favorites: Favorites) -> Self {
         self.favorites = favorites;
+        self
+    }
+
+    /// This profile with the Battle Block of its classes, by wire number.
+    #[must_use]
+    pub fn with_blocks(mut self, blocks: BTreeMap<i64, i64>) -> Self {
+        self.blocks = blocks;
         self
     }
 
@@ -1020,6 +1040,7 @@ impl fmt::Debug for PlayerProfile {
                 &self.styles.values().map(BTreeMap::len).sum::<usize>(),
             )
             .field("weapon_hidden", &self.weapon_hidden)
+            .field("delve_rides", &self.delve_rides.len())
             .field("pole", &self.pole)
             .field("costumes", &self.costumes.len())
             .field(

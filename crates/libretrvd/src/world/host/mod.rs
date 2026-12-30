@@ -66,10 +66,12 @@ use crate::world::walker::Walker;
 
 mod admin;
 mod adventures;
+mod api;
 mod badges;
 mod bag;
 mod barbershop;
 mod battle;
+mod battle_block;
 mod boards;
 mod broadcasts;
 mod calendar;
@@ -77,6 +79,7 @@ mod carry;
 mod challenges;
 mod chaos_factor;
 mod identity;
+pub(crate) use api::{ApiBoard, ApiContest, ApiPrice, ApiRanking, rank_name, time_of};
 pub(crate) use barbershop::HeadEdit;
 pub(crate) use challenges::ChallengeRefusal;
 mod claims;
@@ -132,6 +135,7 @@ mod progress;
 mod progression;
 mod pvp;
 mod quest_ledger;
+mod rampages;
 mod referrals;
 pub(crate) use pvp::{MatchSetup, OpenMatch, PvpRefusal};
 mod renames;
@@ -1105,6 +1109,8 @@ struct Member {
     seen: Mutex<Option<Arc<SeenLook>>>,
     /// The hide mask of the weapon slot, as the client last set it ([`WorldHost::hide_weapon`]).
     weapon_hidden: i64,
+    /// The rides it made delve usable, as the store keeps them ([`delves::rules::RIDES_KEY`]).
+    delve_rides: BTreeSet<String>,
     /// The item and interaction counter of the use waiting for the client's answer
     /// ([`WorldHost::use_box`] in `lootbox`, [`WorldHost::answer_use`]).
     asking: Option<(i64, i64)>,
@@ -1466,6 +1472,8 @@ pub(crate) struct WorldHost {
     /// The wall time when the host first followed the calendar, in Unix ms. Cleanup lists dated
     /// before it are not run (`calendar`).
     calendar_since: Option<i64>,
+    /// The `rampage` service's id in the adventure worlds' entries.
+    rampage_service: Option<u64>,
     invasions_decided: HashSet<(WorldId, Option<i64>)>,
     /// The worlds no invasion comes to while a load test runs in them ([`WorldHost::hold_invasions`]).
     invasions_held: HashSet<WorldId>,
@@ -1866,6 +1874,7 @@ impl WorldHost {
             .map_err(|error| WorldError::InvalidConfig(error.to_string()))?;
         let calendar = Arc::clone(&adventure.calendar);
         let services = entry.services_by_component();
+        let rampage_service = entry.rampage_service();
         let mut flat = FlatWorlds::new(&world_content.blocks)?;
         flat.hub.config.interest_radius = interest_radius;
         flat.adventure.config.interest_radius = interest_radius;
@@ -2103,6 +2112,7 @@ impl WorldHost {
             today: content::Today::default(),
             calendar_since: None,
             services,
+            rampage_service,
             invasions_decided: HashSet::new(),
             invasions_held: HashSet::new(),
             chaos_forge_event: false,
@@ -2413,6 +2423,7 @@ impl WorldHost {
             // has loaded (`WorldHost::client_loaded`). A puppet loads nothing.
             .with_loading(join.map.is_some())
             .with_progress(self.stored_progress(store, join.account))
+            .with_blocks(self.stored_blocks(store, join.account))
             .with_subclasses(self.stored_subclasses(store, join.account));
         let mastery = self.stored_mastery(store, join.account);
         self.pay_mastery(store, join.account, Track::Trv, mastery.level);
@@ -2450,6 +2461,7 @@ impl WorldHost {
         let ally_looks = self.stored_extra(store, join.account, collections::ALLY_LOOKS_KEY);
         let recent = self.stored_extra(store, join.account, collections::RECENT_KEY);
         let heads = self.stored_extra(store, join.account, barbershop::HEADS_KEY);
+        let delve_rides = self.stored_extra(store, join.account, delves::rules::RIDES_KEY);
         let costumes = self.stored_extra(store, join.account, COSTUMES_KEY);
         let secondary = self.stored_extra(store, join.account, SECONDARY_SKINS_KEY);
         let loot_rarity = self.stored_extra(store, join.account, LOOT_RARITY_KEY);
@@ -2540,6 +2552,7 @@ impl WorldHost {
                 heads: (heads, None),
                 seen: Mutex::default(),
                 weapon_hidden: 0,
+                delve_rides,
                 asking: None,
                 riding: None,
                 mount: protocol::MountState::ON_FOOT,
@@ -2776,6 +2789,7 @@ impl WorldHost {
             .on_trial(self.registry.on_trial(session))
             .with_class_sort(member.map_or(0, |member| member.class_sort))
             .with_progress(self.wire_progress(session))
+            .with_blocks(self.wire_blocks(session))
             .with_subclasses(self.wire_subclasses(session));
         Some((shown, keys))
     }
@@ -2860,6 +2874,11 @@ impl WorldHost {
                         .unwrap_or_default(),
                 )
                 .with_weapon_hidden(member.map_or(0, |member| member.weapon_hidden))
+                .with_delve_rides(
+                    member
+                        .map(|member| member.delve_rides.clone())
+                        .unwrap_or_default(),
+                )
                 .with_costumes(
                     member
                         .map(|member| member.costumes.clone())
@@ -4170,6 +4189,7 @@ impl WorldHost {
         self.keep_bait(store, session, Instant::now());
         self.keep_rested(store, session, Instant::now());
         self.keep_flask(store, session);
+        self.keep_blocks(store);
         self.minigame_left(session);
         self.pvp_left(session);
         self.tether_gone(session);
@@ -5522,6 +5542,7 @@ impl WorldHost {
         self.follow_listings(store, now);
         self.follow_calendar(now);
         self.invade(now);
+        self.rampage(now);
         self.new_star_days(now);
         self.new_bonus_days(now);
         self.follow_fixture_periods(now);
@@ -7367,6 +7388,7 @@ impl WorldHost {
                     self.take_block(world, session, pos, now);
                 }
             }
+            BuildRequest::Turn { item } => self.registry.turn_block(session, item),
             BuildRequest::Damage { positions } => {
                 // An admin may take anyone's placed objects.
                 let takes_any = self.admins.contains(&account);
@@ -7915,8 +7937,9 @@ impl WorldHost {
         // The building tool's rotation and value in the cell's data word (crate::world::build).
         let material = self.registry.content().blocks.material(block);
         let cell = material.and_then(libretrv_world::material_cell);
+        let turned = self.registry.turned_value(session, &item);
         let word = cell
-            .map(|cell| build::placed_word(cell.data, tool))
+            .map(|cell| build::placed_word(turned.unwrap_or(cell.data), tool))
             .filter(|word| cell.is_some_and(|cell| cell.data != *word));
         let placed = self.registry.place_held_block(
             session,

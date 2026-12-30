@@ -89,6 +89,9 @@ pub struct WorldContent {
     /// of a club's world and the roster mobs' ([`WorldContent::mob_name`]), from the language
     /// table; empty unless given ([`WorldContent::find_items`] then matches prefabs alone).
     pub names: BTreeMap<String, String>,
+    /// The whole language table, which the HTTP API reads names from ([`WorldContent::text`]);
+    /// empty unless read from the install.
+    pub language: Arc<LanguageTable>,
     /// What each mob of the data's roster is from its prefab ([`crate::mobs::MobKind::of`]),
     /// for those whose prefab is a creature's; empty unless read from the install, when every mob
     /// is born a plain melee mob.
@@ -217,6 +220,8 @@ pub struct WorldContent {
     pub tiny_quests: Arc<TinyQuests>,
     /// Whether finished dungeons leave their machines.
     pub tiny_quests_on: Arc<std::sync::atomic::AtomicBool>,
+    /// Whether Battle Block takes lethal hits ([`crate::battle_block`]).
+    pub battle_block_on: Arc<std::sync::atomic::AtomicBool>,
     /// The conveyances that put their rider in a form on foot
     /// ([`crate::conveyance_forms`]); none unless read or given.
     pub forms: crate::conveyance_forms::ConveyanceForms,
@@ -269,6 +274,7 @@ impl WorldContent {
             styles: BTreeMap::new(),
             style_groups: BTreeMap::new(),
             names: BTreeMap::new(),
+            language: Arc::default(),
             mob_kinds: BTreeMap::new(),
             abilities: AbilityUses::default(),
             prefabs: Prefabs::default(),
@@ -317,6 +323,7 @@ impl WorldContent {
             npc_stores: Arc::default(),
             tiny_quests: Arc::default(),
             tiny_quests_on: Arc::default(),
+            battle_block_on: Arc::default(),
             forms: crate::conveyance_forms::ConveyanceForms::default(),
             visibility: Arc::default(),
             welcome_crates: BTreeMap::new(),
@@ -401,7 +408,7 @@ impl WorldContent {
         match self.data.mob_tiers().fixed(&mob.prefab) {
             Some(fixed) => {
                 let mut seed = seed.with_numbers(&fixed.numbers(None));
-                seed.level = Some(i32::from(fixed.level));
+                seed.level = fixed.level.map(i32::from).or(seed.level);
                 seed
             }
             None => seed,
@@ -525,6 +532,14 @@ impl WorldContent {
     #[must_use]
     pub fn item_name(&self, def: &libretrv_content::tables::ItemDef) -> Option<&str> {
         self.names.get(&def.name_key).map(String::as_str)
+    }
+
+    /// The text of the language key `key`: a display name, else the language table's.
+    #[must_use]
+    pub fn text(&self, key: &str) -> Option<&str> {
+        let name = self.names.get(key).map(String::as_str);
+        name.or_else(|| self.language.get(key))
+            .filter(|text| !text.is_empty())
     }
 
     /// This content with `objects` as its object items.
@@ -825,6 +840,7 @@ impl WorldContent {
             styles,
             style_groups,
             names,
+            language: Arc::new(language),
             mob_kinds,
             abilities,
             prefabs,
@@ -879,6 +895,7 @@ impl WorldContent {
             npc_stores: Arc::new(NpcStores::load(install)?),
             tiny_quests: Arc::new(TinyQuests::load(install)?),
             tiny_quests_on: Arc::default(),
+            battle_block_on: Arc::default(),
             forms: forms.clone(),
             visibility: Arc::new(VisibilityGates::load(install)?),
             welcome_crates: crate::welcome_back::crate_pools(install, WelcomeBack::builtin())?,

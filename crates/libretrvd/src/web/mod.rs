@@ -1,7 +1,10 @@
-//! trvd's login endpoint and account page (`listen.auth`, `auth.mode: libre`), plain HTTP behind
+//! trvd's login endpoint, account page and HTTP API (`listen.auth`, `auth.mode: libre`), plain HTTP behind
 //! Caddy or `tailscale serve`.
 
+pub(crate) mod api;
+mod client;
 mod form;
+pub(crate) mod launcher;
 mod page;
 
 use std::net::{IpAddr, SocketAddr};
@@ -13,7 +16,7 @@ use libretrv_admin::http::{self, Method, Request, Response};
 use libretrv_store::auth::{Login, SignedUp};
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
 use tracing::{debug, info, warn};
 use zeroize::Zeroizing;
@@ -31,6 +34,9 @@ pub(crate) const FAILURES_PER_MINUTE: usize = 5;
 /// Sign-ups an address may post in an hour.
 pub(crate) const SIGN_UPS_PER_HOUR: usize = 10;
 
+/// Kept sign-ins an address may use or end in a minute.
+const TOKENS_PER_MINUTE: usize = 30;
+
 /// argon2 hashes at once.
 const HASHING: usize = 2;
 
@@ -41,7 +47,10 @@ const CONNECTIONS: usize = 64;
 struct Web {
     failures: PerAddress,
     sign_ups: PerAddress,
+    tokens: PerAddress,
     hashing: Semaphore,
+    api: api::Api,
+    downloads: client::Downloads,
 }
 
 /// Serves `listener` until trvd shuts down.
@@ -49,7 +58,10 @@ pub(crate) fn serve(shared: &Arc<Shared>, listener: TcpListener) {
     let web = Arc::new(Web {
         failures: PerAddress::new(Duration::from_secs(60), FAILURES_PER_MINUTE),
         sign_ups: PerAddress::new(Duration::from_secs(3600), SIGN_UPS_PER_HOUR),
+        tokens: PerAddress::new(Duration::from_secs(60), TOKENS_PER_MINUTE),
         hashing: Semaphore::new(HASHING),
+        api: api::Api::default(),
+        downloads: client::Downloads::default(),
     });
     let connections = Arc::new(Semaphore::new(CONNECTIONS));
     let task_shared = Arc::clone(shared);
@@ -76,8 +88,7 @@ pub(crate) fn serve(shared: &Arc<Shared>, listener: TcpListener) {
                     }
                     let (shared, web) = (Arc::clone(&shared), Arc::clone(&web));
                     shared.tracker.clone().spawn(async move {
-                        answer(&shared, &web, stream, peer).await;
-                        drop(permit);
+                        answer(&shared, &web, stream, peer, permit).await;
                     });
                 }
                 Err(error) => {
@@ -90,10 +101,31 @@ pub(crate) fn serve(shared: &Arc<Shared>, listener: TcpListener) {
     });
 }
 
-async fn answer(shared: &Arc<Shared>, web: &Web, mut stream: TcpStream, peer: SocketAddr) {
+/// `permit` is one of [`CONNECTIONS`]; a download gives it back, so that players can sign in
+/// while others fetch the client.
+async fn answer(
+    shared: &Arc<Shared>,
+    web: &Web,
+    mut stream: TcpStream,
+    peer: SocketAddr,
+    permit: OwnedSemaphorePermit,
+) {
     let response = match http::read_request(&mut stream).await {
         Ok(request) => {
             let client = client_address(peer.ip(), &request, &shared.auth.trusted_proxies);
+            // Behind a proxy only now is it known who asks.
+            if shared.moderation.denies(client) {
+                debug!("login endpoint: the address is denied");
+                return;
+            }
+            let folder = (shared.launcher.as_ref()).and_then(|launcher| launcher.client_folder());
+            if let Some((folder, asked)) = folder.zip(client::asked(&request.path)) {
+                drop(permit);
+                let asked = (&request, asked);
+                client::answer(&web.downloads, folder, client, asked, &mut stream).await;
+                let _ = stream.shutdown().await;
+                return;
+            }
             let response = route(shared, web, client, &request).await;
             debug!(path = %request.path, status = response.status, "login endpoint");
             response
@@ -124,9 +156,26 @@ fn client_address(peer: IpAddr, request: &Request, trusted: &[IpNet]) -> IpAddr 
 }
 
 async fn route(shared: &Arc<Shared>, web: &Web, client: IpAddr, request: &Request) -> Response {
+    if let Some(answer) = api::route(shared, &web.api, client, request).await {
+        return answer;
+    }
     let rules = shared.sign_up_rules();
     let form = shared.auth.web_signup.then_some(rules);
     match (request.method, request.path.as_str()) {
+        (Method::Get, "/launcher.json") => for_any_site(launcher::details(shared)),
+        (Method::Post, path @ ("/launcher/signin" | "/launcher/resume" | "/launcher/signout")) => {
+            let form = Form::parse(&request.body);
+            let answer = match path {
+                "/launcher/signin" => launcher::sign_in(shared, web, client, &form).await,
+                _ if !web.tokens.take(client, Instant::now()).passed => launcher::too_many(),
+                "/launcher/resume" => launcher::resume(shared, client, &form).await,
+                _ => launcher::sign_out(shared, &form).await,
+            };
+            for_own_sites(answer, request, &shared.auth.api.sites)
+        }
+        (Method::Post, "/launcher/register") => {
+            launcher::register(shared, web, client, &Form::parse(&request.body)).await
+        }
         (Method::Get, "/") => page(200, form, &Notice::None),
         (Method::Post, "/auth/v1_2") => {
             login(shared, web, client, &Form::parse(&request.body)).await
@@ -142,6 +191,22 @@ async fn route(shared: &Arc<Shared>, web: &Web, client: IpAddr, request: &Reques
         }
         _ => Response::text(404, "not found"),
     }
+}
+
+/// `answer`, which a page of `sites` alone may read (`api.sites`): what a sign-in gives plays as
+/// its player.
+fn for_own_sites(answer: Response, request: &Request, sites: &[String]) -> Response {
+    let answer = answer.with_header("Vary", "Origin");
+    let origin = request.header("origin");
+    match origin.filter(|origin| sites.iter().any(|site| site == origin)) {
+        Some(origin) => answer.with_header("Access-Control-Allow-Origin", origin.to_owned()),
+        None => answer,
+    }
+}
+
+/// `answer`, which a page of any site may read: no cookie signs anyone in here.
+fn for_any_site(answer: Response) -> Response {
+    answer.with_header("Access-Control-Allow-Origin", "*")
 }
 
 /// The answer to a refused login: the same for every reason.
@@ -290,6 +355,20 @@ async fn issue(
     login: &Login,
     resets: Option<String>,
 ) -> Response {
+    match make_ticket(shared, key, client, login, resets).await {
+        Some(ticket) => ticket_answer(&ticket),
+        None => Response::text(503, "the server failed"),
+    }
+}
+
+/// The ticket that [`issue`] answers with.
+async fn make_ticket(
+    shared: &Arc<Shared>,
+    key: &Arc<Zeroizing<Vec<u8>>>,
+    client: IpAddr,
+    login: &Login,
+    resets: Option<String>,
+) -> Option<libretrv_codec::LocalTicket> {
     let when = (time::OffsetDateTime::now_utc(), shared.auth.ticket_lifetime);
     let bound = shared.auth.bind_address.then_some(client);
     let (key, login) = (Arc::clone(key), login.clone());
@@ -304,9 +383,9 @@ async fn issue(
     match issued {
         Ok(Ok(ticket)) => {
             info!(account = %account, "login endpoint: ticket issued");
-            ticket_answer(&ticket)
+            Some(ticket)
         }
-        _ => Response::text(503, "the server failed"),
+        _ => None,
     }
 }
 
@@ -397,42 +476,68 @@ impl Outcome {
     }
 }
 
-async fn sign_up(shared: &Arc<Shared>, web: &Web, client: IpAddr, form: &Form) -> (u16, Outcome) {
+/// Why a form made no account.
+#[derive(Debug, thiserror::Error)]
+enum NotMade {
+    #[error("sign-up is off: auth.mode is glyph")]
+    Glyph,
+    #[error("too many sign-ups from this address; try again in an hour")]
+    TooMany,
+    #[error(transparent)]
+    Refused(#[from] SignUpError),
+}
+
+impl NotMade {
+    fn status(&self) -> u16 {
+        match self {
+            Self::Glyph | Self::Refused(SignUpError::Failed) => 503,
+            Self::TooMany => 429,
+            Self::Refused(_) => 400,
+        }
+    }
+}
+
+/// Makes the account that `form` asks for, whose password was typed `again`.
+async fn make_account(
+    shared: &Arc<Shared>,
+    web: &Web,
+    client: IpAddr,
+    form: &Form,
+    again: &str,
+) -> Result<SignedUp, NotMade> {
     if shared.auth.ticket_key.is_none() {
-        return (
-            503,
-            Outcome::Refused("sign-up is off: auth.mode is glyph".into()),
-        );
+        return Err(NotMade::Glyph);
     }
     let now = Instant::now();
     if web.sign_ups.full(client, now) {
-        let text = "too many sign-ups from this address; try again in an hour";
-        return (429, Outcome::Refused(text.into()));
+        return Err(NotMade::TooMany);
     }
-    let fields = identity::read_sign_up(
-        form.text("login"),
-        form.text("password"),
-        form.text("password2"),
-        form.text("code"),
-    );
-    let checked = match fields {
-        Ok(checked) => checked,
-        Err(error) => return (400, Outcome::Refused(error.to_string())),
-    };
+    let (login, password) = (form.text("login"), form.text("password"));
+    let checked = identity::read_sign_up(login, password, again, form.text("code"))?;
     web.sign_ups.note(client, now);
-    let Some(hash) = web.hash(checked.password).await else {
-        return (503, Outcome::Refused(SignUpError::Failed.to_string()));
-    };
+    let hash = web.hash(checked.password).await;
+    let hash = hash.ok_or(SignUpError::Failed)?;
     let rules = shared.sign_up_rules();
     let (name, code) = (checked.login_name.to_owned(), checked.code);
-    let done = shared
+    let made = shared
         .store
         .call(move |store| identity::finish_sign_up(store, rules, &name, code, &hash))
         .await
-        .unwrap_or(Err(SignUpError::Failed));
-    match done {
-        Ok(SignedUp::Created { account, approved }) => {
+        .unwrap_or(Err(SignUpError::Failed))?;
+    match made {
+        SignedUp::Created { account, approved } => {
             info!(account = %account, approved, "sign-up: account made");
+        }
+        SignedUp::SetUp { account } => {
+            info!(account = %account, "sign-up: a setup code set a login");
+        }
+    }
+    Ok(made)
+}
+
+async fn sign_up(shared: &Arc<Shared>, web: &Web, client: IpAddr, form: &Form) -> (u16, Outcome) {
+    match make_account(shared, web, client, form, form.text("password2")).await {
+        Ok(SignedUp::Created { approved, .. }) => {
             let text = if approved {
                 "Your account is made. Log in with it in the game's window."
             } else {
@@ -441,12 +546,11 @@ async fn sign_up(shared: &Arc<Shared>, web: &Web, client: IpAddr, form: &Form) -
             };
             (200, Outcome::Done(text.into()))
         }
-        Ok(SignedUp::SetUp { account }) => {
-            info!(account = %account, "sign-up: a setup code set a login");
+        Ok(SignedUp::SetUp { .. }) => {
             let text = "Your login is set. Log in with it in the game's window.";
             (200, Outcome::Done(text.into()))
         }
-        Err(error) => (400, Outcome::Refused(error.to_string())),
+        Err(why) => (why.status(), Outcome::Refused(why.to_string())),
     }
 }
 

@@ -247,6 +247,17 @@ pub struct Monthly {
     pub sets: Vec<Vec<String>>,
 }
 
+/// data/events.yaml's `wild_mana`: the lands of Wild Mana, a week each from `from`'s 11:00 UTC,
+/// each on for `lasts` weeks.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WildMana {
+    pub from: Dated,
+    pub lasts: usize,
+    /// The live events in the order they start.
+    pub order: Vec<String>,
+}
+
 /// data/events.yaml's `weekly`: the week's bonus, and the month's bonus weekend.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -368,6 +379,7 @@ pub struct CalendarData {
     pub seasons: Vec<SeasonRow>,
     /// The month's live events.
     pub monthly: Monthly,
+    pub wild_mana: WildMana,
     /// The week's bonus.
     pub weekly: Weekly,
     /// Each bonus's Welcome feature.
@@ -429,6 +441,9 @@ impl CalendarData {
         }
         if data.seasons.is_empty() || data.monthly.sets.is_empty() {
             return Err("seasons and monthly.sets need a row".to_owned());
+        }
+        if !(1..=data.wild_mana.order.len()).contains(&data.wild_mana.lasts) {
+            return Err("wild_mana: lasts 1 to the order's length".to_owned());
         }
         let invaders = &data.invasions.invaders;
         if let Some(event) = (data.events.iter())
@@ -546,6 +561,19 @@ pub struct Shown {
     pub end: i64,
 }
 
+/// What the calendar has on once ([`Calendar::planned`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Planned<'a> {
+    /// `season`, `event`, `bonus`, `visit` or `sale`.
+    pub(crate) kind: &'static str,
+    pub(crate) key: String,
+    pub(crate) welcome: Option<&'a Welcome>,
+    /// What a sale takes off, percent.
+    pub(crate) percent: Option<u32>,
+    /// Its start and end, Unix ms; `None` for a bonus of the config, on until it is taken out.
+    pub(crate) window: Option<(i64, i64)>,
+}
+
 /// What is on at an instant ([`Calendar::today`]).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Today {
@@ -657,6 +685,7 @@ impl Calendar {
             }
             let (set, _, _) = self.month_set(now);
             today.live.extend(set.iter().cloned());
+            today.live.extend(self.wild_mana(now).cloned());
             if let Some((bonus, start, end)) = self.week_bonus(now) {
                 today.bonuses.insert(bonus);
                 if let Some(row) = self.data.bonuses.get(&bonus) {
@@ -725,6 +754,75 @@ impl Calendar {
         today.live.sort();
         today.live.dedup();
         today
+    }
+
+    /// What is on at `now`, Unix ms, or starts in the `days` after, by its start.
+    pub(crate) fn planned(&self, now: i64, days: i64) -> Vec<Planned<'_>> {
+        let bonus = |bonus: Bonus, window| {
+            let key = serde_json::to_value(bonus).ok();
+            Planned {
+                kind: "bonus",
+                key: key
+                    .and_then(|key| key.as_str().map(str::to_owned))
+                    .unwrap_or_default(),
+                welcome: self.data.bonuses.get(&bonus).map(|row| &row.welcome),
+                percent: None,
+                window,
+            }
+        };
+        let mut found: Vec<Planned<'_>> = self.bonuses.iter().map(|&on| bonus(on, None)).collect();
+        if !self.on {
+            return found;
+        }
+        // Everything starts and ends at a day's turn, so a look at each day misses nothing.
+        for at in (0..=days).map(|day| now + day * DAY) {
+            let on = |window: &(i64, i64)| (window.0..window.1).contains(&at);
+            let mut today = Vec::new();
+            if let Some((name, start, end)) = self.season(at) {
+                today.push(Planned {
+                    kind: "season",
+                    key: name,
+                    welcome: None,
+                    percent: None,
+                    window: Some((start, end)),
+                });
+            }
+            let events = self.yearly_around(at).filter(|(_, s, e)| on(&(*s, *e)));
+            today.extend(events.map(|(event, start, end)| Planned {
+                kind: "event",
+                key: event.key.clone(),
+                welcome: event.welcome.as_ref(),
+                percent: None,
+                window: Some((start, end)),
+            }));
+            let bonuses = self
+                .week_bonus(at)
+                .into_iter()
+                .chain(self.weekend_bonus(at));
+            today.extend(bonuses.map(|(on, start, end)| bonus(on, Some((start, end)))));
+            today.extend(self.visits_at(at).map(|(visit, start, end)| Planned {
+                kind: "visit",
+                key: visit.key.clone(),
+                welcome: visit.welcome.as_ref(),
+                percent: None,
+                window: Some((start, end)),
+            }));
+            let sales = self.sales_around(at).filter(|(_, s, e)| on(&(*s, *e)));
+            today.extend(sales.map(|(sale, start, end)| Planned {
+                kind: "sale",
+                key: sale.key.clone(),
+                welcome: sale.welcome.as_ref(),
+                percent: Some(sale.percent),
+                window: Some((start, end)),
+            }));
+            for planned in today {
+                if !found.contains(&planned) {
+                    found.push(planned);
+                }
+            }
+        }
+        found.sort_by_key(|planned| planned.window);
+        found
     }
 
     /// The invader of an adventure world of zone level `level` made on `today`, a data/mobs.yaml
@@ -883,6 +981,16 @@ impl Calendar {
             (self.data.events.iter())
                 .filter_map(move |event| window(event, year).map(|(s, e)| (event, s, e)))
         })
+    }
+
+    /// The Wild Mana lands on at `now`, the week's first.
+    fn wild_mana(&self, now: i64) -> impl Iterator<Item = &String> {
+        let WildMana { from, lasts, order } = &self.data.wild_mana;
+        let week = usize::try_from((now - from.at()).div_euclid(WEEK)).ok();
+        let on = week.into_iter().flat_map(move |week| {
+            (0..*lasts).filter_map(move |back| week.checked_sub(back).map(|at| at % order.len()))
+        });
+        on.map(|at| &order[at])
     }
 
     /// The month's set of live events at `now`, with its month's window.
@@ -1058,6 +1166,48 @@ pub(crate) mod tests {
         Calendar::new(CalendarData::builtin(), true, Vec::new(), BTreeSet::new())
     }
 
+    #[test]
+    fn what_comes_next_is_planned_once_each() {
+        let from = at(2026, 11, 20);
+        let on = on();
+        let planned = on.planned(from, 14);
+        let found: Vec<_> = (planned.iter())
+            .filter(|planned| matches!(planned.kind, "season" | "visit" | "sale"))
+            .map(|planned| (planned.kind, planned.key.as_str(), planned.window.unwrap()))
+            .collect();
+        for expected in [
+            ("sale", "block_friday", (at(2026, 11, 27), at(2026, 12, 1))),
+            (
+                "visit",
+                "dragonchaos_store",
+                (at(2026, 11, 27), at(2026, 11, 30)),
+            ),
+        ] {
+            let times = found.iter().filter(|held| **held == expected).count();
+            assert_eq!(times, 1, "{expected:?} in {found:?}");
+        }
+        let weeks = planned.iter().filter(|planned| planned.kind == "bonus");
+        assert!((2..=5).contains(&weeks.count()), "{planned:?}");
+        let last = at(2026, 12, 4);
+        let within = |planned: &Planned<'_>| {
+            let (start, end) = planned.window.unwrap();
+            start <= last && end > from
+        };
+        assert!(planned.iter().all(within));
+        assert!(planned.is_sorted_by_key(|planned| planned.window));
+
+        let forced = Calendar::new(
+            CalendarData::builtin(),
+            false,
+            Vec::new(),
+            BTreeSet::from([Bonus::DoubleOre]),
+        );
+        let [only] = &forced.planned(from, 14)[..] else {
+            panic!("the calendar is off");
+        };
+        assert_eq!((only.key.as_str(), only.window), ("double_ore", None));
+    }
+
     /// The calendar's store sales: Block Friday the day after the US Thanksgiving, on every pack,
     /// and the Autumn Pinata Sale's Welcome feature in slot 2 while it runs; none while it is off.
     #[test]
@@ -1164,6 +1314,32 @@ pub(crate) mod tests {
             (shown.start, shown.end),
             (at(2026, 12, 7), at(2026, 12, 14))
         );
+        // Four bonuses in turn: the weeks of 12-21, 12-28 and 2027-01-04.
+        for (from, id) in [
+            (at(2026, 12, 21), "double_star_bar_welcome"),
+            (at(2026, 12, 28), "double_xp_welcome"),
+            (at(2027, 1, 4), "second_stat_reroll_welcome"),
+        ] {
+            assert_eq!(calendar.today(from).week_shown.unwrap().welcome.id, id);
+        }
+        // Corruxion's visit, Friday to Monday.
+        for (day, here) in [(24, false), (25, true), (27, true), (28, false)] {
+            let visits = calendar.today(at(2026, 12, day)).visits;
+            assert_eq!(visits.contains(&"dragonchaos_store".to_owned()), here);
+        }
+        // December's Wild Mana lands and scavenger hunt.
+        let snow = calendar.today(at(2026, 12, 27)).live;
+        for key in ["highlands", "tundra", "undead"] {
+            assert!(snow.contains(&format!("wild_mana_{key}")), "{snow:?}");
+        }
+        assert!(snow.contains(&"scavenger_hunt_frontier".to_owned()));
+        // A new land each Monday, the oldest of the three out.
+        let next = calendar.today(at(2026, 12, 28)).live;
+        let mana = next.iter().filter(|key| key.starts_with("wild_mana_"));
+        assert_eq!(
+            mana.collect::<Vec<_>>(),
+            ["wild_mana_frontier", "wild_mana_tundra", "wild_mana_undead"]
+        );
         // Turkeytopia's, from its Tuesday's 11:00 only.
         let turkeys = calendar.today(at(2026, 11, 26));
         assert_eq!(turkeys.invasion.as_deref(), Some("turkey"));
@@ -1189,6 +1365,7 @@ pub(crate) mod tests {
         let kits = &libretrv_world::data::KitData::builtin().events;
         let zones = &libretrv_world::worlds::official::AdventureWorlds::builtin().events;
         let sets = data.monthly.sets.iter().flatten();
+        let sets = sets.chain(&data.wild_mana.order);
         for key in data.events.iter().flat_map(|event| &event.live).chain(sets) {
             assert!(kits.contains_key(key) || zones.contains_key(key), "{key}");
         }

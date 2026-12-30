@@ -46,6 +46,22 @@ Then send each friend `server/libretrv-kit.zip` and an invite of their own. Play
 
 `./libretrv ctl` runs trvctl on this server's admin socket. After a first `run`, `./libretrv service` runs the server as a systemd user unit instead (logs: `journalctl --user -u libretrv -f`). After a `git pull`, run `./libretrv build` and `systemctl --user restart libretrv`.
 
+## The launcher and the client
+
+Players with the [launcher](https://github.com/RickSteadX/LibreTRV-Launcher) can start OpenTRV instead of the original game. Your server gives it to them. The launcher needs a domain with HTTPS (`--public` or `proxy` with a domain, not a bare IP address).
+
+```sh
+./libretrv client
+```
+
+The first time it asks for two things, and shows neither while you paste it: the public key of the client's releases (64 letters and digits), and a GitHub token that can read the client's repository. Then it fetches the newest release, checks that it is signed with that key, and says `players get the client 2026.12.29 now`. Start the server again once after that.
+
+```sh
+./libretrv client --auto
+```
+
+looks for a new release every hour from then on. Players get it the next time they open the launcher. `--auto off` ends that, `--off` serves no client again.
+
 ## Behind a proxy
 
 A separate server, such as a small VPS, can hold the public address while this machine stays behind NAT:

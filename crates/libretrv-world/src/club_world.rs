@@ -438,6 +438,7 @@ impl ClubTemplate {
             seed: seed_of(club),
             recipe: self.version,
             realm: Realm::Adventure,
+            turn: 0,
         };
         let spawn = self.spawn_column(club).map(|at| at as f32 + 0.5);
         AdventureGround::of_recipe(world, self.recipe(), spawn, template)
@@ -468,6 +469,7 @@ impl ClubTemplate {
                     layers: Vec::new(),
                     key_suffix: "",
                     dungeon_list: "",
+                    event_weather: None,
                 }
             })
             .collect();

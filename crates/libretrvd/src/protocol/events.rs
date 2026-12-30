@@ -11,6 +11,7 @@ use super::entities::{
     ally_pace, entity_update, mob_locomotion, mob_motion_component, mob_position, yaw_quaternion,
 };
 use libretrv_entity::{Delta, Obj, UpdateBuilder, Val};
+use libretrv_world::SessionId;
 use libretrv_world::loot_tags::Found;
 use libretrv_world::lootbox::Reward;
 use libretrv_world::progress::Track;
@@ -642,6 +643,27 @@ pub fn start_emote(player: u64, emote: i64) -> RawMessage {
     )
 }
 
+/// What stands every player of `players` up, each its session and entity: its own
+/// `StartClientEmote (2)`, and `StartEmote (2)` to the others.
+#[must_use]
+pub fn stand_up(players: &[(SessionId, u64)]) -> Vec<(SessionId, RawMessage)> {
+    let stood = |entity, name| {
+        let stand = [Param::Int(2)];
+        action_event(entity, name, &stand, net_event::EMOTE_COMPONENT_ID)
+    };
+    let pairs = (players.iter()).flat_map(|player| players.iter().map(move |to| (player, to)));
+    let lines = pairs.map(|(&(session, entity), &(to, _))| {
+        let own = to == session;
+        let name = if own {
+            net_event::START_CLIENT_EMOTE
+        } else {
+            net_event::START_EMOTE
+        };
+        (to, stood(entity, name))
+    });
+    lines.collect()
+}
+
 /// `TeleportTo {0: own, 1: (vec3f position, f32 0.0)}`, no field 4, 45 B, which the client
 /// confirms with `FinishTeleport (vec3f position)` (2.115 and 2.128 s after an
 /// `ability_homeworld` begin, to the hub's spawn).
@@ -747,6 +769,13 @@ pub fn set_health_local(entity: u64, health: i64) -> RawMessage {
         &[Param::Int64(health)],
         HEALTH_COMPONENT_ID,
     )
+}
+
+/// `SetArmorLocal {0: own, 1: (i64 left), 4: 1}`: the Battle Block the active class has left.
+#[must_use]
+pub fn set_armor_local(own: u64, left: i64) -> RawMessage {
+    let left = [Param::Int64(left)];
+    action_event(own, net_event::SET_ARMOR_LOCAL, &left, HEALTH_COMPONENT_ID)
 }
 
 /// How a hit came, as `DamageReceived`'s two ints show it (a melee hit on a mob

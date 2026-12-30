@@ -3403,7 +3403,8 @@ fn mastery_component(wire: u64, mastery: &MasteryShown) -> Result<Body, BuildErr
 /// shows there in place of the level). Also the experience into the next (field 10;
 /// `FUN_140645500`, `FUN_14035e840`; `libretrv_world::progress`). Each class's subclass, field 8
 /// whole, -1 for none (`FUN_1406469c0`; 18 entries in every own login). The class list's sort,
-/// f13, when not the default 0 (`FUN_1406468e0`; `SetClassSortOption` 0 and 1 get no answer).
+/// f13, when not the default 0 (`FUN_1406468e0`; `SetClassSortOption` 0 and 1 get no answer). Each
+/// class's Battle Block, f14.
 fn class_progress(profile: &PlayerProfile) -> Result<Body, BuildError> {
     let mut levels = vec![Val::Int(0); CLASS_COUNT];
     let mut experience = vec![Val::Int(0); CLASS_COUNT];
@@ -3448,6 +3449,11 @@ fn class_progress(profile: &PlayerProfile) -> Result<Body, BuildError> {
     )?;
     if profile.class_sort != 0 {
         body.set(13, Val::Int(profile.class_sort))?;
+    }
+    if !profile.blocks.is_empty() {
+        let left = |class: i64| Val::I64(profile.blocks.get(&class).copied().unwrap_or(0));
+        let left = (0..CLASS_COUNT as i64).map(left).collect();
+        body.set(14, Val::List(left))?;
     }
     Ok(body)
 }
@@ -3779,6 +3785,10 @@ fn equipment(
         }
     }
     body.set(2, Val::List(hidden.into_iter().map(Val::Int).collect()))?;
+    if !profile.delve_rides.is_empty() {
+        let ride = |path: &String| Val::Obj(Obj::new().with(0, Val::Str(path.clone())));
+        body.set(4, Val::List(profile.delve_rides.iter().map(ride).collect()))?;
+    }
     Ok(body)
 }
 

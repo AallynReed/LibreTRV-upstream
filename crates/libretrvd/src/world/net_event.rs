@@ -193,6 +193,8 @@ pub const SET_VELOCITY: &str = "SetVelocity";
 pub(crate) const USE_ITEM_IN_SLOT: &str = "UseItemInSlot";
 /// An entity's health after a hit, `(i64)`, on the health component.
 pub const SET_HEALTH_LOCAL: &str = "SetHealthLocal";
+/// What the own class has left of its Battle Block.
+pub const SET_ARMOR_LOCAL: &str = "SetArmorLocal";
 /// An entity was hit, `(int, i64 attacker, i64 source, int)`, on the health component.
 pub const DAMAGE_RECEIVED: &str = "DamageReceived";
 /// A mob dies, `(uint 2, vec3f facing, f32 1.0, f32 4.0)`.
@@ -387,6 +389,8 @@ pub(crate) const SET_PROJECTILE_ORIGIN: &str = "SetProjectileOrigin";
 /// The item RPC of a block placed, `(vec3 block, vec3, int, int)` in its payload, on the item's
 /// placement component (layout).
 pub(crate) const SET_PLACEMENT: &str = "SetPlacement";
+/// The item RPC of a block taken up again, with nothing in its payload, on the same component.
+pub(crate) const GET_BLOCK_SUCCESSOR: &str = "GetBlockSuccessor";
 /// The item RPC of blocks hit by the block tool, `(list[vec3])` in its payload.
 pub(crate) const DAMAGE_BLOCKS: &str = "DamageBlocks";
 /// The item RPC of a block the block tool took away, `(vec3)` in its payload.
@@ -952,6 +956,9 @@ pub(crate) fn fixture_event(name: &str, params: &[Param]) -> Option<FixtureEvent
 /// the animation the number names (the locomotion component's handler `FUN_140777150` and its
 /// name table `FUN_1405c0c50`). The official server relayed it to the others (rare).
 pub(crate) const START_EMOTE: &str = "StartEmote";
+/// `StartEmote`'s twin on the player's own entity, which its client obeys: a match's start stands
+/// its players up with emote 2 (seen in two coin runs).
+pub(crate) const START_CLIENT_EMOTE: &str = "StartClientEmote";
 /// Field 4 of `StartEmote`: 44, the locomotion component 0x58, the set's component of it.
 pub(crate) const EMOTE_COMPONENT_ID: u32 = component(START_EMOTE);
 
@@ -1740,6 +1747,10 @@ pub(crate) const GRANT: &str = "Grant";
 pub(crate) const COIN_COMPONENT_ID: u32 = (COIN_COMPONENT / 2) as u32;
 /// The unlocker component's index, 310, half its id ([`UNLOCKER_COMPONENT`]).
 pub(crate) const UNLOCKER_COMPONENT_ID: u32 = (UNLOCKER_COMPONENT / 2) as u32;
+/// The index of the component of an item that makes a ride delve usable, 0x806.
+pub(crate) const DELVE_UNLOCK_COMPONENT_ID: u32 = 1027;
+/// The Yes of such an item's question, `()` on that component (its No is a `Cancel`).
+pub(crate) const ADD_TO_DELVE_USABLE: &str = "AddToDelveUsable";
 
 /// The client events `crate::world::actions` answers, relays or takes without an answer.
 pub const ACTION_EVENTS: [&str; 20] = [
@@ -1995,6 +2006,7 @@ mod tests {
         // crate::protocol names more, and those the set gives a component agree with it.
         for (name, constant) in [
             (SET_HEALTH_LOCAL, crate::protocol::HEALTH_COMPONENT_ID),
+            (SET_ARMOR_LOCAL, crate::protocol::HEALTH_COMPONENT_ID),
             (DAMAGE_RECEIVED, crate::protocol::HEALTH_COMPONENT_ID),
             (ON_DAMAGE_DEALT, crate::protocol::HEALTH_COMPONENT_ID),
             (QUEUE_COMBAT_TEXT, crate::protocol::COMBAT_TEXT_COMPONENT_ID),

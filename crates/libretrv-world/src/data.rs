@@ -360,8 +360,8 @@ impl DungeonsRow {
             return Err(DataError(what));
         }
         let share = |value: f64| (0.0..=1.0).contains(&value);
-        // 0 to 5 sites: no official hex held more.
-        let weights = row.lairs.len() <= 6 && row.lairs.iter().all(|&w| w >= 0.0 && w.is_finite());
+        // 0 to 7 sites: no official hex held more.
+        let weights = row.lairs.len() <= 8 && row.lairs.iter().all(|&w| w >= 0.0 && w.is_finite());
         if !weights || row.lairs.iter().sum::<f64>() <= 0.0 {
             let what = format!("biomes.yaml: {biome} dungeons.lairs are no weights");
             return Err(DataError(what));
@@ -475,6 +475,9 @@ pub struct PrefabFactors {
     /// Whether it takes the level 0 row whatever its world's level.
     #[serde(default)]
     pub untiered: bool,
+    /// Whether its health and damage are these whatever its role.
+    #[serde(default)]
+    pub alone: bool,
     /// Where the values come from.
     pub source: String,
 }
@@ -510,11 +513,13 @@ fn one_f32() -> f32 {
 pub struct FixedMob {
     /// The prefabs it fits, `*` standing for any text.
     pub prefab: String,
-    /// The level its birth tells (0x56 f10).
-    pub level: u8,
+    /// The level its birth tells (0x56 f10); its zone's without it.
+    #[serde(default)]
+    pub level: Option<u8>,
     /// Its MaxHealth.
     pub health: f64,
     /// The stats its birth tells, by index.
+    #[serde(default)]
     pub stats: BTreeMap<usize, f32>,
     /// Its births' affixes.
     #[serde(default)]
@@ -787,7 +792,7 @@ impl MobTiers {
                 .chain(kinds.clone().flat_map(|kind| &kind.stats))
                 .all(|(&stat, &value)| stat < STAT_COUNT && value.is_finite());
             let healths = kinds.clone().filter_map(|kind| kind.health);
-            let fits = usize::from(row.level) < levels
+            let fits = row.level.is_none_or(|level| usize::from(level) < levels)
                 && std::iter::once(row.health).chain(healths).all(above)
                 && stats
                 && affixes
@@ -986,6 +991,7 @@ pub struct Spawner {
 pub struct Dungeons {
     pub site_tries: u32,
     pub gap: i32,
+    pub larges_gap: i32,
     pub air_tries: u32,
     pub air_gap: i32,
     pub large_gap: i32,
@@ -1090,7 +1096,10 @@ pub struct Xp {
     pub slowdown: f64,
     pub kill: [u32; 16],
     pub lair: [u32; 16],
+    pub room_factor: f64,
     pub dungeon_factor: f64,
+    pub colosseum_factor: f64,
+    pub jackpot: Jackpot,
     pub boss: BossKills,
     pub level_cap: bool,
     pub cap_clears: bool,
@@ -1123,6 +1132,15 @@ impl Above {
         let ratio = tiers.level(top).health / tiers.level(counted).health;
         ratio.powf(self.exponent).clamp(1.0, self.most)
     }
+}
+
+/// The grants of play that pay several times (tuning.yaml's `xp.jackpot`): `times` the amount at
+/// `chance` percent and the player's JackpotExperience.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Jackpot {
+    pub chance: f64,
+    pub times: f64,
 }
 
 /// What a boss's death pays, in kills (tuning.yaml's `xp.boss`).
@@ -3556,7 +3574,7 @@ mod tests {
         let refused = Data::parse(MOBS_YAML, BIOMES_YAML, &none, TRAPS_YAML).unwrap_err();
         assert_eq!(refused.0, "tuning.yaml: spawner.awake_cap is not above 0");
         // xp: a row of 15 zone levels, a slowdown that would speed experience up.
-        let short = TUNING_YAML.replacen("134, 142, 150]", "134, 142]", 1);
+        let short = TUNING_YAML.replacen("140, 153, 167]", "140, 153]", 1);
         let refused = Data::parse(MOBS_YAML, BIOMES_YAML, &short, TRAPS_YAML).unwrap_err();
         assert!(refused.0.contains("length 16"), "{refused}");
         let fast = TUNING_YAML.replacen("slowdown: 3 ", "slowdown: 0.5 ", 1);
@@ -3581,8 +3599,8 @@ mod tests {
             refused.0,
             "biomes.yaml: highlands dungeons.large or recipe is not a share"
         );
-        let six = BIOMES_YAML.replacen("0.03, 0.01]", "0.03, 0.01, 0.01]", 1);
-        let refused = Data::parse(MOBS_YAML, &six, TUNING_YAML, TRAPS_YAML).unwrap_err();
+        let eight = BIOMES_YAML.replacen("6, 8, 2, 4]", "6, 8, 2, 4, 1, 1]", 1);
+        let refused = Data::parse(MOBS_YAML, &eight, TUNING_YAML, TRAPS_YAML).unwrap_err();
         assert_eq!(
             refused.0,
             "biomes.yaml: highlands dungeons.lairs are no weights"

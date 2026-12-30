@@ -39,6 +39,38 @@ pub enum Command {
     /// trvd's own accounts (auth.mode libre).
     #[command(subcommand)]
     Auth(AuthCommand),
+    /// Put every player back to the start: characters, items, money, progress, cornerstones,
+    /// friends, clubs and names go, logins stay. Only while trvd does not run; the database is
+    /// copied first. Without --yes it only says how much would go.
+    ResetPlayers {
+        /// Do it.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// The releases of the client that players start (launcher.client; `./libretrv client`).
+    #[command(subcommand)]
+    Client(ClientCommand),
+}
+
+/// `trvd client` commands.
+#[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
+pub enum ClientCommand {
+    /// Hold an unpacked release against its key and put it into the served folder; print its
+    /// version.
+    Install {
+        /// The folder that client.tar was unpacked into.
+        #[arg(long, value_name = "DIR")]
+        from: PathBuf,
+        /// launcher.client.folder.
+        #[arg(long, value_name = "DIR")]
+        into: PathBuf,
+        /// launcher.client.key.
+        #[arg(long, value_name = "HEX")]
+        key: String,
+    },
+    /// Read GitHub's answer to /releases/latest from standard input; print the release's version
+    /// and the address of its client.tar.
+    Newest,
 }
 
 /// `trvd auth` commands.

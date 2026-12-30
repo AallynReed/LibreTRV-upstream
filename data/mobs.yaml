@@ -32,6 +32,10 @@ roster:
       walk_slow: 0.4                                           # Round or away from its target
       cast_ms: 850                                             # Each shot's slow
       cast_slow: 0.6
+  # The Rampages' bosses (challenges.yaml's rampages).
+  - {name: rampage_kikaiju, prefab: npc/rampage/prophet_kikaiju}       # Seen: two waves each, in this order
+  - {name: rampage_cassandra, prefab: npc/rampage/luna_cassandra}
+  - {name: rampage_trojan, prefab: npc/rampage/pinatagod_trojan}
   # The dungeons' bosses (biomes.yaml's bosses), prefabs. Each is an official boss of levels 0 to 13
   # unless its comment says otherwise.
   - {name: death_knight_boss, prefab: npc/biped_death_knight_boss, large_name_key: $biped_death_knight_boss2}  # Seen aw: undead lair and large dungeon boss; wiki its three-star name Champion of Doom, the key
@@ -72,6 +76,7 @@ roster:
   # isle Larges' krampus, whose kill pays no experience.
   - {name: snowfest_yeti_boss, prefab: npc/snowfest_yeti_boss}
   - {name: snowfest_dragon_ice_boss, prefab: npc/snowfest_dragon_ice_boss}
+  - {name: mimic_snowfest_dungeon, prefab: npc/mimic_snowfest_dungeon}
   - {name: snowfest_yeti, prefab: npc/snowfest_yeti}
   - {name: golem_ice, prefab: npc/golem_ice}
   - {name: krampus_angry, prefab: npc/biped_krampus_angry, xp: false}
@@ -246,6 +251,10 @@ roster:
   - {name: affix_fae_shadow_caster, prefab: npc/affix_fae_shadow_caster, attack_state: shootattack}  # Seen aw; shooterBasic
   - {name: affix_bee, prefab: npc/affix_bee}                            # Spawn_bee's summon (mob_tiers.yaml's mods, Bees!)
   - {name: turkey, prefab: npc/turkey}                                  # Seen aw: Turkeytopia
+  # Seen December 2026: Snowfest's Snowvaders, some 2,500 births at levels 0 to 13.
+  - {name: snowvader_boot, prefab: npc/events/2024/december_adv_boot_snowman}
+  - {name: snowvader_biped, prefab: npc/events/2024/december_adv_biped_snowman}
+  - {name: snowvader_stiltstitcher, prefab: npc/events/2024/december_adv_stiltstitcher_snowman}
   - {name: turkey_shadow, prefab: npc/turkey_shadow}                    # Seen aw: Turkeytopia's dragon layer
   # The invaders of data/events.yaml `invasions`: prefabs. The picks are trvd's
   # own.
