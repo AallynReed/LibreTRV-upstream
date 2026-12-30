@@ -8,6 +8,7 @@ chests:  # the stars and tome charge a quest's end gives each player it credits,
   recipe:       {stars: 6,  charge: 1228, src: "chosen here: as a lair's"}
   shadow_chest: {stars: 6,  charge: 1228, src: "chosen here: as a lair's"}
   vault:        {stars: 0,  charge: 0, src: "chosen here: the tower vault is a reward, not a quest"}
+  five_star:    {stars: 6,  charge: 1228, src: "seen: 11 of 11 ends of Uber 12's, their rooms 2 and their bosses 10 each; the charge chosen here, as a lair's, and both for the Uplands' ends"}
   delve_tier:   {stars: 10, charge: 2047, src: "seen +10 a delve tier, 10 of 10, a timed-out tier's too, no cap seen; the charge chosen here, a large chest's"}
 # What a group's chests give each player in a game day from 11:00 UTC, a chest row naming it in `group`; past `stars`
 # each gives `after`. None: the old small cap (42, then +2) was rooms' +2 read as a cap; a daily cap is
