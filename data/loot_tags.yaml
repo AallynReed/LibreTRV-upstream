@@ -266,7 +266,8 @@ gl_5star_key:
       item/pet/griffon_sunderer: [1, 1]
       item/pet/punchbot_tsaucer_notrade: [1, 1]
 # The Surfaced Depths Cache of Uber 12's five-star dungeons, by its keys' loot items, whose other tags are a large chest's.
-# Seen in 15 openings with the plain key (always a core and one Runic Key Fragment more) and 13 with the sparkling one.
+# Seen in 15 openings with the plain key (always a core and one Runic Key Fragment more) and 13 with the sparkling one,
+# each with its item's own pieces of gear, too: two or four, Relic at least (its 0x4E).
 # Three or four Depths Souls beside them in all four of one recording have no row: whose they are isn't known.
 runecrafting_5star_cache:
   - {items: {item/crafting/deep_core: [1, 1]}}
