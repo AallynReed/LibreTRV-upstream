@@ -489,8 +489,6 @@ pub struct MobRoles {
     pub mini_boss: RoleFactors,
     pub boss: RoleFactors,
     pub dungeon_boss: RoleFactors,
-    /// A large dungeon's boss of a [`PrefabFactors::lesser`] prefab.
-    pub dungeon_boss_lesser: RoleFactors,
     pub world_boss: RoleFactors,
     pub clone: RoleFactors,
     pub elite: RoleFactors,
@@ -882,7 +880,6 @@ impl MobTiers {
             ("mini_boss", &roles.mini_boss),
             ("boss", &roles.boss),
             ("dungeon_boss", &roles.dungeon_boss),
-            ("dungeon_boss_lesser", &roles.dungeon_boss_lesser),
             ("world_boss", &roles.world_boss),
             ("clone", &roles.clone),
             ("elite", &roles.elite),
