@@ -76,6 +76,7 @@ const MIGRATIONS: &[Migration] = &[
     migration!(52, "0052_cornerstone_shapes.sql"),
     migration!(53, "0053_kept_sign_ins.sql"),
     migration!(54, "0054_public_profiles.sql"),
+    migration!(55, "0055_one_of_each_box.sql"),
 ];
 
 /// Schema version produced by the newest embedded migration.

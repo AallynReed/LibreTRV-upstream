@@ -412,3 +412,44 @@ fn a_restore_puts_listings_and_titles_back() {
         .unwrap();
     assert_eq!(owed(&restore(&mut store, listed)), wanted);
 }
+
+/// What players held of a Chaos Chest or a Greater Dragon Cache that is no longer given becomes the
+/// one that is; the Starter Chaos Chest and all else stay.
+#[test]
+fn stored_boxes_become_one_kind() {
+    let (_dir, path, mut store, accounts) = file_store(1);
+    let row = |slot, prefab: &str| libretrv_store::ItemRow {
+        container: 203,
+        slot,
+        prefab: prefab.into(),
+        count: 5,
+        data: None,
+    };
+    let held = [
+        row(0, "item/lootbox/chaoschest"),
+        row(1, "item/lootbox/chaoschest_notrade"),
+        row(2, "item/lootbox/chaoschest_gold"),
+        row(3, "item/lootbox/chaoschest_starter_notrade"),
+        row(4, "item/zq_potion"),
+        row(5, "item/lootbox/dragon/generic_greater"),
+    ];
+    store.items().write(accounts[0], &held, &[]).unwrap();
+    drop(store);
+    // As the store before it left them.
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.pragma_update(None, "user_version", 54).unwrap();
+    drop(conn);
+    let mut store = Store::open(&path).unwrap();
+    let rows = store.items().load(accounts[0]).unwrap();
+    let prefabs: Vec<&str> = rows.iter().map(|row| row.prefab.as_str()).collect();
+    let after = [
+        "item/lootbox/chaoschest_notrade",
+        "item/lootbox/chaoschest_notrade",
+        "item/lootbox/chaoschest_gold_notrade",
+        "item/lootbox/chaoschest_starter_notrade",
+        "item/zq_potion",
+        "item/lootbox/dragon/generic_greater_notrade",
+    ];
+    assert_eq!(prefabs, after);
+    assert!(rows.iter().all(|row| row.count == 5));
+}

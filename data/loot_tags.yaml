@@ -809,7 +809,7 @@ harvestingtomegardeninggemdustred: [{items: {item/crafting/gemdust_red: [750, 12
 harvestingtomegardeninggemdustyellow: [{items: {item/crafting/gemdust_yellow: [750, 1250]}}]
 harvestingtomegardeninggemdustopal: [{items: {item/crafting/gemdust_opal: [750, 1250]}}]
 harvestingtomegardeningpearlofwisdom: [{items: {item/crafting/pearl: [4, 4]}}]
-harvestingtomegardeningchaoschest: [{items: {item/lootbox/chaoschest: [1, 1]}}]
+harvestingtomegardeningchaoschest: [{items: {item/lootbox/chaoschest_notrade: [1, 1]}}]
 harvestingtomegardeninggoldenwateringcan: [{items: {item/gardening/wateringcan_golden: [1, 1]}}]
 # The alchemy plants' 0xD4 tag: Superior Organic Refuse, its N a count.
 harvestingtome_superiororganicrefuse_2: [{items: {item/crafting/gardening/compost_material_03: [2, 2]}}]
