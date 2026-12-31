@@ -2428,8 +2428,13 @@ impl WorldHost {
         // column.
         let collected = self.stored_collected(store, join.account);
         let emblems = self.stored_emblems(store, join.account);
+        let saved_class = store
+            .profile()
+            .active_class(join.account)?
+            .and_then(|id| self.classes.wire(ClassId(id)));
+        let selected = self.stored_selections(store, join.account, saved_class);
         let owning = PlayerProfile::new(String::new(), 0, [0.0; 3])
-            .with_selected(self.stored_selections(store, join.account))
+            .with_selected(selected.clone())
             .with_emblems(emblems.clone())
             .with_collected(collected.clone());
         let seed = PlayerSeed::new(join.account)
@@ -2484,7 +2489,6 @@ impl WorldHost {
             .with_rested(rested_stats)
             .with_club_fixtures(club_buffs.clone())
             .with_crafting(self.stored_crafting(store, join.account));
-        let selected = self.stored_selections(store, join.account);
         let favorites = self.stored_extra(store, join.account, collections::FAVORITES_KEY);
         let styles: Styles = self.stored_extra(store, join.account, STYLES_KEY);
         let ally_looks = self.stored_extra(store, join.account, collections::ALLY_LOOKS_KEY);
@@ -2519,6 +2523,15 @@ impl WorldHost {
         let titles = self.titles_at_join(store, join.account);
         self.tell_titles(join.account, &titles);
         let events = self.registry.join(store, join.world, join.session, seed)?;
+        let actual = self
+            .active_class(join.session)
+            .and_then(|id| self.classes.wire(id));
+        let selected = if actual == saved_class {
+            selected
+        } else {
+            self.stored_selections(store, join.account, actual)
+        };
+        let refresh_choices = selected != owning.selected;
         let (follower, events) =
             libretrv_world::geode::companion::split_entry_spawn(events, join.session);
         let claims = self.listed_claims(store, join.account, join.started);
@@ -2639,6 +2652,9 @@ impl WorldHost {
                 moves: motion::MoveCheck::default(),
             },
         );
+        if refresh_choices {
+            self.regrant(store, join.session);
+        }
         // Its quest record, read and repaired at its standing now, which the entry shows.
         self.quests_at_join(store, join.session);
         self.keep_look(join.session);
@@ -5379,6 +5395,17 @@ impl WorldHost {
         let starter = self.starter_weapon(class);
         let (events, started) =
             (self.registry).switch_class_starting(store, session, class, starter.as_slice())?;
+        let mut choices_changed = false;
+        if had != Some(class) {
+            let account = self.members[&session].account;
+            let selected = self.stored_selections(store, account, Some(wire));
+            if let Some(member) = self.members.get_mut(&session)
+                && selected != member.selected
+            {
+                member.selected = selected;
+                choices_changed = true;
+            }
+        }
         let mut granted = granted.clone();
         granted.merge(started);
         self.keep_trial(session, class, wire);
@@ -5521,6 +5548,10 @@ impl WorldHost {
             let refit = self.registry.refit_flask(session, Instant::now());
             self.route(refit, None);
             own.extend(self.end_fold(session, entity.0));
+        }
+        if choices_changed {
+            self.regrant(store, session);
+            self.delve_rides_rechosen(store, session);
         }
         // Its ally takes the new class's look (`collections`).
         if changed {
@@ -6578,9 +6609,19 @@ impl WorldHost {
     ) -> Result<(), EquipRefusal> {
         let member = self.members.get(&session).ok_or(EquipRefusal::NotInWorld)?;
         let (account, entity) = (member.account, member.entity);
-        let mut chosen: BTreeMap<String, String> =
-            self.stored_extra(store, account, COLLECTIONS_KEY);
-        chosen.insert(kind.to_string(), key.to_owned());
+        let mut chosen: BTreeMap<String, String> = self
+            .read_extra(store, account, COLLECTIONS_KEY)
+            .ok_or(EquipRefusal::Unknown)?;
+        let slot = if collections::by_class(kind) {
+            let class = self
+                .active_class(session)
+                .and_then(|id| self.classes.wire(id))
+                .ok_or(EquipRefusal::Unknown)?;
+            format!("{class}:{kind}")
+        } else {
+            kind.to_string()
+        };
+        chosen.insert(slot, key.to_owned());
         self.store_extra(store, account, COLLECTIONS_KEY, &chosen)?;
         let before = self
             .player_profile(store, session)
@@ -7319,21 +7360,31 @@ impl WorldHost {
         store.profile().set_extras(account, &[(key, &value)])
     }
 
-    /// The collectables `account` chose, by kind, as the store keeps them (`profile_meta`'s
-    /// `extra`, [`COLLECTIONS_KEY`]); none when it chose none or the store cannot be read.
-    fn stored_selections(&self, store: &mut Store, account: AccountId) -> BTreeMap<i64, String> {
-        let chosen = store
-            .profile()
-            .extra(account, COLLECTIONS_KEY)
-            .ok()
-            .flatten();
-        let Some(chosen) = chosen.as_ref().and_then(serde_json::Value::as_object) else {
-            return BTreeMap::new();
-        };
-        chosen
+    /// Legacy kind-only entries remain defaults for classes without an explicit choice.
+    /// An empty class entry is intentional: that class took the item off.
+    fn stored_selections(
+        &self,
+        store: &mut Store,
+        account: AccountId,
+        wire: Option<i64>,
+    ) -> BTreeMap<i64, String> {
+        let saved: BTreeMap<String, String> = self.stored_extra(store, account, COLLECTIONS_KEY);
+        let mut selected: BTreeMap<i64, String> = saved
             .iter()
-            .filter_map(|(kind, key)| Some((kind.parse().ok()?, key.as_str()?.to_owned())))
-            .collect()
+            .filter_map(|(k, v)| Some((k.parse().ok()?, v.clone())))
+            .collect();
+        if let Some(class) = wire {
+            for (key, value) in saved {
+                if let Some((owner, kind)) = key.split_once(':')
+                    && owner.parse::<i64>() == Ok(class)
+                    && let Ok(kind) = kind.parse::<i64>()
+                    && collections::by_class(kind)
+                {
+                    selected.insert(kind, value);
+                }
+            }
+        }
+        selected
     }
 
     /// `session`'s player held its revive's channel whole on the tombstone `target`
