@@ -5,11 +5,13 @@
 
 use std::collections::BTreeMap;
 
-use libretrv_content::tables::{ItemCatalog, ItemDef};
+use libretrv_content::tables::{ItemCatalog, ItemDef, LootSpec, Prefab, Prefabs, item_rarity};
 use libretrv_store::AccountId;
 use libretrv_world::dungeon_runs::ChestRole;
 use libretrv_world::five_star::{MasterChange, Part, Phase};
+use libretrv_world::inventory::ItemData;
 use libretrv_world::kill_quests::{KillQuest, Objective, QuestRole};
+use libretrv_world::zones::Hex;
 use libretrv_world::{Act, ItemStack, WorldContent};
 
 use super::drowned_world::archive_kits;
@@ -27,6 +29,8 @@ fn ship() -> Kits {
     five_star_kit("fivestar_spacecraft", &tags)
 }
 
+const COLOSSEUM: &str = "colosseum_of_despair";
+
 /// Its mob spots, three more than hold a creature.
 const SPOTS: i32 = 43;
 
@@ -34,17 +38,18 @@ fn colosseum() -> Kits {
     let spots = (0..SPOTS).map(|n| (1, [-21 + n, 1, 10]));
     let tags = [(8, [2, 1, 3]), (11, [-23, 1, 0])];
     let tags: Vec<_> = spots.chain(tags).collect();
-    five_star_kit("colosseum_of_despair", &tags)
+    five_star_kit(COLOSSEUM, &tags)
 }
 
 fn five_star_kit(name: &str, tags: &[(u8, [i32; 3])]) -> Kits {
     let console = [(77, [0, 1, 0])];
     let tags: Vec<_> = console.iter().chain(tags).copied().collect();
-    made(&[(name.into(), "made".into(), tags)])
+    made(&[(name.into(), "made".into(), 0, tags)])
 }
 
-/// The colosseum and a large dungeon for each ordinary land, which no console makes a five-star's.
-fn colosseum_and_larges() -> Kits {
+/// The five-star kits `fives`, each with how far it reaches below its plug, and a large dungeon for
+/// each ordinary land, which no console makes a five-star's.
+fn with_larges(fives: &[(&str, i32)]) -> Kits {
     let lands = [
         "highlands",
         "undead",
@@ -59,18 +64,20 @@ fn colosseum_and_larges() -> Kits {
         "neoncity",
         "spires",
     ];
-    let larges = lands.map(|land| (format!("large_{land}"), land.into(), vec![(4, [0, 1, 0])]));
-    let colosseum = (
-        "colosseum_of_despair".into(),
-        "made".into(),
-        vec![(77, [0, 1, 0])],
-    );
-    let all: Vec<_> = larges.into_iter().chain([colosseum]).collect();
+    let larges = lands.map(|land| {
+        let name = format!("large_{land}");
+        (name, land.into(), 0, vec![(4, [0, 1, 0])])
+    });
+    let fives = fives.iter().map(|&(name, deep)| {
+        let console = vec![(77, [0, 1, 0])];
+        (name.into(), "made".into(), deep, console)
+    });
+    let all: Vec<_> = larges.into_iter().chain(fives).collect();
     made(&all)
 }
 
-/// A kit, its folder and its tags beside its six rooms'.
-type Made = (String, String, Vec<(u8, [i32; 3])>);
+/// A kit, its folder, how far its box reaches below its plug, and its tags beside its six rooms'.
+type Made = (String, String, i32, Vec<(u8, [i32; 3])>);
 
 /// `kits`, each one floor with six rooms' places.
 fn made(kits: &[Made]) -> Kits {
@@ -102,7 +109,7 @@ fn made(kits: &[Made]) -> Kits {
         [0, 1, 20],
         [20, 1, 20],
     ];
-    let kits = kits.iter().map(|(name, folder, tags)| {
+    let kits = kits.iter().map(|(name, folder, deep, tags)| {
         let shape = PieceShape {
             name: "floor".into(),
             path: path.clone(),
@@ -112,7 +119,7 @@ fn made(kits: &[Made]) -> Kits {
                 .chain(rooms.map(|at| tag(3, at)))
                 .collect(),
             bounds: BoundingBox {
-                min: [-24, 0, -24],
+                min: [-24, -deep, -24],
                 max: [24, 8, 24],
             },
             collisions: Vec::new(),
@@ -135,14 +142,33 @@ fn made(kits: &[Made]) -> Kits {
     Kits::new(kits.collect(), Arc::new(source), &[])
 }
 
+/// The content with the keys, their loot items with the install's 0x4E, and a hat to drop. The
+/// Uplands' has a tag whose gear row always hits, too.
 fn keyed() -> Arc<WorldContent> {
     let key = |key: &str| ItemDef {
         category: "Items".into(),
         channel: Some(2.0),
         ..ItemDef::new(key)
     };
-    let items = ItemCatalog::from_items(vec![key(KEY), key(LURE_KEY)]);
-    Arc::new(Arc::unwrap_or_clone(content()).with_items(items))
+    let loot = |key: &str, tag: &str, count, floor| Prefab {
+        path: format!("{key}_loot"),
+        tags: vec![tag.into()],
+        loot: Some(LootSpec {
+            count,
+            floor,
+            reach: 45.0,
+            factor: 1.0,
+        }),
+        ..Prefab::default()
+    };
+    let prefabs = Prefabs::from_prefabs([
+        libretrv_world::mobs::firefly_bullet(),
+        loot(KEY, "shadowchest", 3.0, 0),
+        loot(LURE_KEY, "", 2.0, item_rarity::RELIC),
+    ]);
+    let items = ItemCatalog::from_items(vec![key(KEY), key(LURE_KEY), loot_hat()]);
+    let content = Arc::unwrap_or_clone(content()).with_items(items);
+    Arc::new(content.with_prefabs(prefabs))
 }
 
 /// An Uber 10 or 12 world with a five-star dungeon, the players and the clock.
@@ -278,8 +304,9 @@ impl Played {
         self.quests().into_iter().filter(open).collect()
     }
 
-    /// Alice opens the locked chest at `at` with a `key` of hers, which it takes.
-    fn opens(&mut self, at: [i32; 3], key: &str) {
+    /// Alice opens the locked chest at `at` with a `key` of hers, which it takes: the rarities of
+    /// the gear it gives her.
+    fn opens(&mut self, at: [i32; 3], key: &str) -> Vec<i64> {
         self.put(1, stand(at));
         let (t, alice) = (&mut self.t, SessionId(1));
         let given = [ItemStack::new(key, 1)];
@@ -293,8 +320,51 @@ impl Played {
         };
         let item = held(t).expect("the key in the bag");
         assert!(t.registry.use_key(alice, item, 1, self.now), "it takes one");
+        let before = self.told.len();
         self.pass(5);
         assert_eq!(held(&self.t), None, "the key is spent");
+        let fell = self.told[before..].iter();
+        let gear = fell.filter_map(|event| match event {
+            WorldEvent::LootSpawned(cube) => match &cube.data {
+                ItemData::Gear(gear) => Some(gear.rarity),
+                _ => None,
+            },
+            _ => None,
+        });
+        gear.collect()
+    }
+
+    /// The world stops for want of players and is loaded again, where Alice comes back alone.
+    fn stops_and_loads(&mut self) {
+        for session in [1, 2, 3] {
+            let (t, session) = (&mut self.t, SessionId(session));
+            t.registry.leave(&mut t.store, session).unwrap();
+        }
+        let give_up = self.now + Duration::from_secs(900);
+        while self.t.registry.rest(self.now) == libretrv_world::Rest::Busy && self.now < give_up {
+            self.now += Duration::from_secs(1);
+            self.t.registry.tick(self.now);
+        }
+        let (t, world, now) = (&mut self.t, self.world, self.now);
+        assert!(t.registry.stop_idle(&mut t.store, world, now), "it stops");
+        t.registry.load(&mut t.store, world).unwrap();
+        let seed = PlayerSeed::new(self.alice);
+        (t.registry.join(&mut t.store, world, SessionId(1), seed)).unwrap();
+        self.put(1, stand(self.console_at()));
+        self.pass(1);
+        self.told = to(
+            &self.t.registry.show_mobs(SessionId(1), self.now).unwrap(),
+            1,
+        );
+    }
+
+    /// How many quest portals she was shown.
+    fn portals(&self) -> usize {
+        let portals = self.told.iter().filter(|event| {
+            matches!(event, WorldEvent::PropSpawned { prop, .. }
+                if matches!(prop, Prop::Completion | Prop::Outside))
+        });
+        portals.count()
     }
 
     /// Plays the wave that the console starts next to its end.
@@ -405,7 +475,8 @@ fn run_won_and_lost() {
         (lock.keys.clone(), lock.reserved.len()),
         (vec![KEY.into()], 2)
     );
-    p.opens(asked[0].at, KEY);
+    // The three pieces of its key's loot item, and one of its tag's gear row, not three more.
+    assert_eq!(p.opens(asked[0].at, KEY).len(), 4);
     // Wave 3 runs while the chest goes, and is lost.
     assert!(p.uses(p.console_at()));
     p.pass(25);
@@ -701,11 +772,7 @@ fn lure_won() {
     let second = "item/key/rune_vault_key_02".to_owned();
     assert_eq!(lock.keys, [LURE_KEY.to_owned(), second]);
     assert_eq!(lock.reserved.len(), 2);
-    let portals = p.told.iter().filter(|event| {
-        matches!(event, WorldEvent::PropSpawned { prop, .. }
-            if matches!(prop, Prop::Completion | Prop::Outside))
-    });
-    assert_eq!(portals.count(), 2);
+    assert_eq!(p.portals(), 2);
     let over = Act::FiveStarCleared {
         kind: "depths",
         level: 15,
@@ -724,7 +791,9 @@ fn lure_won() {
     };
     let roles = [ChestRole::Room, ChestRole::Large, ChestRole::FiveStar];
     assert_eq!(roles.map(ended), [3, 2, 1]);
-    p.opens(p.console_at(), LURE_KEY);
+    let gear = p.opens(p.console_at(), LURE_KEY);
+    let from_relic = gear.iter().all(|&rarity| rarity >= item_rarity::RELIC);
+    assert!(gear.len() == 2 && from_relic, "{gear:?}");
     p.pass(LURE);
     assert_eq!((p.standing(Part::Vault), p.cleared()), (1, true));
     assert!(!p.uses(p.console_at()), "the lure is used up");
@@ -804,36 +873,28 @@ fn lure_left_and_come_back() {
     assert!(!p.uses(p.console_at()));
 }
 
-/// A run won stays won when its world stops for want of players and is loaded again: no lure offers it
-/// anew, and its locked chest stands.
+/// A run stays over when its world stops for want of players and is loaded again: no lure offers it
+/// anew. The locked chest and the portals of one won stand, and a lost one, whose bosses lived, has
+/// neither.
 #[test]
-fn lure_stays_won_after_a_stop() {
-    let mut p = lure();
-    assert!(p.uses(p.console_at()));
-    for quest in p.asked() {
-        p.does(&quest);
+fn lure_stays_over_after_a_stop() {
+    for won in [true, false] {
+        let mut p = lure();
+        assert!(p.uses(p.console_at()));
+        if won {
+            for quest in p.asked() {
+                p.does(&quest);
+            }
+        } else {
+            p.pass(LURE);
+        }
+        assert_eq!(p.run().won, won);
+        p.stops_and_loads();
+        let stands = [Part::Vault, Part::Console].map(|part| p.standing(part));
+        let left = if won { ([1, 0], 2) } else { ([0, 0], 0) };
+        assert_eq!((stands, p.portals()), left);
+        assert!(p.cleared() && !p.uses(p.console_at()));
     }
-    assert!(p.run().won);
-    for session in [1, 2, 3] {
-        let (t, session) = (&mut p.t, SessionId(session));
-        t.registry.leave(&mut t.store, session).unwrap();
-    }
-    let give_up = p.now + Duration::from_secs(900);
-    while p.t.registry.rest(p.now) == libretrv_world::Rest::Busy && p.now < give_up {
-        p.now += Duration::from_secs(1);
-        p.t.registry.tick(p.now);
-    }
-    let (t, world, now) = (&mut p.t, p.world, p.now);
-    assert!(t.registry.stop_idle(&mut t.store, world, now), "it stops");
-    t.registry.load(&mut t.store, world).unwrap();
-    let seed = PlayerSeed::new(p.alice);
-    (t.registry.join(&mut t.store, world, SessionId(1), seed)).unwrap();
-    p.put(1, stand(p.console_at()));
-    p.pass(1);
-    p.told = to(&p.t.registry.show_mobs(SessionId(1), p.now).unwrap(), 1);
-    let stands = [Part::Vault, Part::Console].map(|part| p.standing(part));
-    assert_eq!((stands, p.cleared()), ([1, 0], true));
-    assert!(!p.uses(p.console_at()));
 }
 
 /// Uber 12's sites by the recordings: 62 of 89 large ones of the Uplands and 337 of 623 of the other
@@ -848,7 +909,7 @@ fn lure_stands_by_its_share() {
                 turn: seed,
                 ..TierWorld::new(ZoneLevel::new(level).unwrap(), 7_919 * (seed + 1))
             };
-            let ground = ground_of(world, colosseum_and_larges());
+            let ground = ground_of(world, with_larges(&[(COLOSSEUM, 0)]));
             for (_, dungeon) in ground.mapped_dungeons() {
                 let zone = ground
                     .zone_at(dungeon.origin[0], dungeon.origin[2])
@@ -876,6 +937,45 @@ fn lure_stands_by_its_share() {
     assert!(count(12).values().all(|&[five_star, _]| five_star == 0.0));
 }
 
+/// No site stays empty for a lure that can't stand in it. The colosseum, 61 cells deep, stands with
+/// its lowest cell at 0 on the sea. One too deep for a site gives way to the other kit there, and
+/// where that is none to a large dungeon.
+#[test]
+fn lure_leaves_no_site_empty() {
+    // Each site: whether a five-star dungeon is in it, and its lowest cell.
+    let sites = |fives: &[(&str, i32)]| {
+        let mut sites: BTreeMap<(u32, Hex), (bool, i32)> = BTreeMap::new();
+        for seed in 0..12 {
+            let world = TierWorld {
+                turn: seed,
+                ..TierWorld::new(ZoneLevel::new(15).unwrap(), 7_919 * (seed + 1))
+            };
+            for (hex, dungeon) in ground_of(world, with_larges(fives)).mapped_dungeons() {
+                let five_star = dungeon.class == KitClass::FiveStar;
+                if five_star || dungeon.class == KitClass::Large {
+                    let (low, _) = dungeon.union_box();
+                    sites.insert((seed, hex), (five_star, low[1]));
+                }
+            }
+        }
+        sites
+    };
+    let fives = |sites: &BTreeMap<(u32, Hex), (bool, i32)>| -> Vec<(u32, Hex)> {
+        let fives = sites.iter().filter(|(_, (five_star, _))| *five_star);
+        fives.map(|(&site, _)| site).collect()
+    };
+    let larges = sites(&[]);
+    let recorded = sites(&[(COLOSSEUM, 61)]);
+    let deeper = sites(&[(COLOSSEUM, 66)]);
+    let beside = sites(&[(COLOSSEUM, 66), ("kraken_zephyr", 0)]);
+    for with in [&recorded, &deeper, &beside] {
+        assert!(with.keys().eq(larges.keys()));
+    }
+    assert_eq!(recorded.values().map(|&(_, low)| low).min(), Some(0));
+    assert!(fives(&deeper).len() < fives(&recorded).len());
+    assert_eq!(fives(&beside), fives(&sites(&[(COLOSSEUM, 0)])));
+}
+
 /// With the archive: its kraken and its colosseum stand in boxes of their recorded sizes, the lure at
 /// its recorded height there, as deep in the ground as recorded and the kraken on the sea, too. They
 /// hold more than half of Uber 12's large sites (399 of 712 recorded).
@@ -884,7 +984,7 @@ fn archive_lures_as_recorded() {
     let Some(kits) = archive_kits() else {
         return;
     };
-    let (mut lures, mut larges, mut at_sea) = (0.0_f64, 0.0, 0);
+    let (mut lures, mut larges, mut at_sea, mut low_down) = (0.0_f64, 0.0, 0, 0);
     for seed in 0..14 {
         let world = TierWorld {
             turn: seed,
@@ -893,7 +993,7 @@ fn archive_lures_as_recorded() {
         for (_, dungeon) in ground_of(world, kits.clone()).mapped_dungeons() {
             let (size, up, plug) = match dungeon.kit.name.as_str() {
                 "kraken_zephyr" => ([110, 109, 110], 44, 56),
-                "colosseum_of_despair" => ([125, 100, 125], 10, 61),
+                COLOSSEUM => ([125, 100, 125], 10, 61),
                 _ if dungeon.class == KitClass::Large => {
                     larges += 1.0;
                     continue;
@@ -910,10 +1010,13 @@ fn archive_lures_as_recorded() {
             let rooms = rooms.filter(|(spot, _)| *spot == Spot::Quest).count();
             assert!(rooms >= 5, "{rooms} rooms");
             at_sea += u32::from(size[0] == 110 && low[1] == 5);
+            low_down += u32::from(size[0] == 125 && low[1] < 4);
         }
     }
     let share = lures / (lures + larges);
     assert!((share - 399.0 / 712.0).abs() < 0.08, "{lures} {larges}");
     // Seen: 15 of 70 krakens with their lowest cell at 5, none lower.
     assert!(at_sea > 10, "{at_sea} at sea");
+    // Seen: 4 of 42 colosseums with their lowest cell at 0, 2, 2 and 3.
+    assert!(low_down > 0);
 }
