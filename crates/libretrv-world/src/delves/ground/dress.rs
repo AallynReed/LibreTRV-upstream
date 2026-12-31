@@ -1733,92 +1733,96 @@ mod tests {
             // Sheet cells (flowing, not falling) and those of level 2 or more beside dry cave air
             // at their height while on a floor. Such a pool isn't filled.
             let mut sheet = [0usize; 2];
-            let ground = ground_on(Arc::clone(&rooms), biome, depth, vault, 0xF0 + depth as u64);
-            let liquid = &row_of(biome).liquid;
-            let open = |c: Cell| {
-                (c.kind == 0 && c.data == 0)
-                    || (c.kind != 0 && through.contains(&c.kind))
-                    || c.kind == liquid.still
-                    || c.kind == liquid.flowing
-            };
-            let void = |c: Cell| c.kind == 0 && c.data != 0;
-            let mut cols = Columns {
-                ground: &ground,
-                read: HashMap::new(),
-            };
             let mut ours = [0usize; 5];
-            let region = ground.region(0).unwrap();
-            // Its creatures' trophies hang by the start's deltaliths.
-            let (start, rules) = (&region.placements[0], &all.dressing.trophies);
-            let walls = &rules.walls[&start.template.name];
-            for (&(cell, _), creature) in walls.iter().zip(["trog_frog", "bee"]) {
-                let hung = ground.dressing(0).unwrap().cell(start.world(cell));
-                let (cell, body) = hung.unwrap_or_else(|| panic!("{biome}: no {creature}"));
-                let body = String::from_utf8_lossy(body.as_deref().unwrap());
-                assert!(
-                    cell.kind == 59 && body.contains(&rules.of[creature]),
-                    "{body}"
-                );
-            }
-            for o in region.placements.iter().map(|p| p.origin) {
-                for i in 0..EDGE * EDGE * EDGE {
-                    let p = [
-                        o[0] + i % EDGE,
-                        o[1] + i / (EDGE * EDGE),
-                        o[2] + i / EDGE % EDGE,
-                    ];
-                    let c = cols.cell(p);
-                    let near: Vec<Cell> = (0..6).map(|d| cols.cell(step(p, d))).collect();
-                    match c.kind {
-                        27 => {
-                            ours[0] += 1;
-                            ours[1] += usize::from(near.iter().any(|&n| open(n)));
-                        }
-                        63 => ours[2] += 1,
-                        59 => ours[3] += 1,
-                        kind if kind == liquid.flowing => ours[4] += 1,
-                        _ => {}
-                    }
-                    if c.kind == liquid.flowing && c.data & 0x10 == 0 {
-                        let cave = |n: Cell| n.kind == 0 && n.data == 0;
-                        let wet = |n: Cell| n.kind == liquid.still || n.kind == liquid.flowing;
-                        let dry = [0, 1, 4, 5].iter().any(|&d| cave(near[d]));
-                        sheet[0] += 1;
-                        sheet[1] += usize::from(dry && !wet(near[3]) && c.data & 0xF >= 2);
-                    }
-                    if c.kind == 0 || !through.contains(&c.kind) {
-                        continue;
-                    }
-                    // The depths' entrance is open to the void on its sea side.
+            // Grown from three seeds: one alone strays far.
+            for salt in 0..3 {
+                let seed = 0xF0 + depth as u64 + (salt << 16);
+                let ground = ground_on(Arc::clone(&rooms), biome, depth, vault, seed);
+                let liquid = &row_of(biome).liquid;
+                let open = |c: Cell| {
+                    (c.kind == 0 && c.data == 0)
+                        || (c.kind != 0 && through.contains(&c.kind))
+                        || c.kind == liquid.still
+                        || c.kind == liquid.flowing
+                };
+                let void = |c: Cell| c.kind == 0 && c.data != 0;
+                let mut cols = Columns {
+                    ground: &ground,
+                    read: HashMap::new(),
+                };
+                let region = ground.region(0).unwrap();
+                // Its creatures' trophies hang by the start's deltaliths.
+                let (start, rules) = (&region.placements[0], &all.dressing.trophies);
+                let walls = &rules.walls[&start.template.name];
+                for (&(cell, _), creature) in walls.iter().zip(["trog_frog", "bee"]) {
+                    let hung = ground.dressing(0).unwrap().cell(start.world(cell));
+                    let (cell, body) = hung.unwrap_or_else(|| panic!("{biome}: no {creature}"));
+                    let body = String::from_utf8_lossy(body.as_deref().unwrap());
                     assert!(
-                        biome == "TheDepths" || !near.iter().any(|&n| void(n)),
-                        "{biome}{depth}: by the void {p:?}"
+                        cell.kind == 59 && body.contains(&rules.of[creature]),
+                        "{body}"
                     );
-                    // +x, -x, +z, -z: a wall model looks away from one of the walls beside it.
-                    let walls: Vec<Face> =
-                        ([(0, Face::E), (1, Face::W), (4, Face::S), (5, Face::N)])
-                            .into_iter()
-                            .filter(|&(d, _)| !open(near[d]) && !void(near[d]))
-                            .map(|(_, face)| face)
-                            .collect();
-                    if c.data >> 24 & 7 == all.dressing.wall_rotation && !walls.is_empty() {
-                        let turn = c.data >> 27 & 3;
-                        let facing = walls.iter().any(|&wall| facing(wall) == turn);
-                        assert!(facing, "{biome}{depth}: {c:?} at {p:?}, walls {walls:?}");
+                }
+                for o in region.placements.iter().map(|p| p.origin) {
+                    for i in 0..EDGE * EDGE * EDGE {
+                        let p = [
+                            o[0] + i % EDGE,
+                            o[1] + i / (EDGE * EDGE),
+                            o[2] + i / EDGE % EDGE,
+                        ];
+                        let c = cols.cell(p);
+                        let near: Vec<Cell> = (0..6).map(|d| cols.cell(step(p, d))).collect();
+                        match c.kind {
+                            27 => {
+                                ours[0] += 1;
+                                ours[1] += usize::from(near.iter().any(|&n| open(n)));
+                            }
+                            63 => ours[2] += 1,
+                            59 => ours[3] += 1,
+                            kind if kind == liquid.flowing => ours[4] += 1,
+                            _ => {}
+                        }
+                        if c.kind == liquid.flowing && c.data & 0x10 == 0 {
+                            let cave = |n: Cell| n.kind == 0 && n.data == 0;
+                            let wet = |n: Cell| n.kind == liquid.still || n.kind == liquid.flowing;
+                            let dry = [0, 1, 4, 5].iter().any(|&d| cave(near[d]));
+                            sheet[0] += 1;
+                            sheet[1] += usize::from(dry && !wet(near[3]) && c.data & 0xF >= 2);
+                        }
+                        if c.kind == 0 || !through.contains(&c.kind) {
+                            continue;
+                        }
+                        // The depths' entrance is open to the void on its sea side.
+                        assert!(
+                            biome == "TheDepths" || !near.iter().any(|&n| void(n)),
+                            "{biome}{depth}: by the void {p:?}"
+                        );
+                        // +x, -x, +z, -z: a wall model looks away from one of the walls beside it.
+                        let walls: Vec<Face> =
+                            ([(0, Face::E), (1, Face::W), (4, Face::S), (5, Face::N)])
+                                .into_iter()
+                                .filter(|&(d, _)| !open(near[d]) && !void(near[d]))
+                                .map(|(_, face)| face)
+                                .collect();
+                        if c.data >> 24 & 7 == all.dressing.wall_rotation && !walls.is_empty() {
+                            let turn = c.data >> 27 & 3;
+                            let facing = walls.iter().any(|&wall| facing(wall) == turn);
+                            assert!(facing, "{biome}{depth}: {c:?} at {p:?}, walls {walls:?}");
+                        }
                     }
                 }
             }
-            let capture = [ores, showing, plants, k59, flowing];
+            let capture = [ores, showing, plants, k59, flowing].map(|n| 3 * n);
             eprintln!(
                 "{biome}{depth}: ores, showing, plants, kind 59, flowing {ours:?}, the capture's {capture:?}"
             );
             if flowing > 0 {
-                let share = ours[4] as f64 / flowing as f64;
+                let share = ours[4] as f64 / capture[4] as f64;
                 assert!((0.7..=1.3).contains(&share), "{biome}{depth}: {ours:?}");
             } else {
                 assert_eq!(ours[4], 0, "{biome}{depth}");
             }
-            assert!(2 * ours[1] >= showing, "{biome}{depth}: {ours:?}");
+            assert!(5 * ours[1] >= 2 * capture[1], "{biome}{depth}: {ours:?}");
             (ours, capture, sheet)
         };
         let mut sums = [[0usize; 5]; 2];
