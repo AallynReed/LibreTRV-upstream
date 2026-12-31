@@ -109,7 +109,8 @@ dungeonchest:
   # Geode Topside's: 9 to 13 fragments in all below Uber 12 (56 shares), 13 or 14 there (11), Crystal gear in 28 of 65.
   - {biomes: *topside, zones: [11, 14], items: {item/crafting/delvekey_01_fragment: [2, 3]}}
   - {biomes: *topside, zones: [15, 15], items: {item/crafting/delvekey_01_fragment: [5, 5]}}
-  - {biomes: *topside, zones: [11, 15], chance: 43, crystal: {Crystal1: 27, Crystal2: 2}}
+  - {biomes: [geode_vug_cerise_sandsea, geode_vug_weathered_wastelands, geode_vug_hollow_dunes],   # None in 30 of the leviathans' pieces
+     zones: [11, 15], chance: 43, crystal: {Crystal1: 27, Crystal2: 2}}
 # A large chest's beside dungeonchest (0xD4: chest_quest_standard_large, the egg chests and the Snowfest chest
 # carry largechest).
 largechest:
