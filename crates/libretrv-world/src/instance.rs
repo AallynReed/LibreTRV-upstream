@@ -5138,7 +5138,7 @@ impl Instance {
         }
         if let Some((_, _, ended)) = quest_end {
             events.extend(ended);
-            events.extend(self.mark_large_end(origin));
+            events.extend(self.mark_quest_end(origin));
         }
         events.extend(self.to_all(&WorldEvent::DungeonsCleared));
         if self.dungeon_clears.len() < CLEARS_KEPT {
